@@ -4,6 +4,8 @@
   python3 genkey.py new [--days 365] [--note 张三] [--machines 1]
   python3 genkey.py list
   python3 genkey.py revoke SQA-XXXX-XXXX-XXXX
+  python3 genkey.py rebind SQA-XXXX-XXXX-XXXX --machine XXXX-XXXX-XXXX-XXXX
+  python3 genkey.py extend SQA-XXXX-XXXX-XXXX --days 365
 """
 import argparse
 import sys
@@ -17,7 +19,8 @@ def main() -> int:
     ap.add_argument("key", nargs="?")
     ap.add_argument("--days", type=int, default=365)
     ap.add_argument("--note", default="")
-    ap.add_argument("--machines", type=int, default=1)
+    ap.add_argument("--machines", type=int, default=1, help="new: 允许绑定的机器数")
+    ap.add_argument("--machine", default="", help="rebind: 新机器码，留空表示解绑")
     a = ap.parse_args()
     licensing.init()
     if a.cmd == "new":

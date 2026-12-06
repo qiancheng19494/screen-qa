@@ -208,25 +208,89 @@ def list_licenses(limit: int = 200) -> list[dict]:
         con.close()
 
 
-def revoke(key: str) -> bool:
+def inspect(key: str, machine: str = "", ip: str = "") -> dict:
+    """Read-only status for the web license center / admin console.
+
+    Never returns a ticket, so it is safe to expose on a public page: a caller
+    who already knows the key learns only expiry and whether *their* machine is
+    the bound one.  The bound machine code is masked.
+    """
+    key = (key or "").strip().upper()
+    machine = (machine or "").strip().upper()
+    if not key:
+        return {"ok": False, "error": "missing key"}
     con = store.connect()
     try:
-        cur = con.execute("update licenses set status = 'revoked' where key = ?", (key.strip().upper(),))
+        row = con.execute("select * from licenses where key = ?", (key,)).fetchone()
+        now = time.time()
+        if not row:
+            return {"ok": False, "error": "unknown key"}
+        exp = float(row["expires_at"] or 0)
+        bound = (row["machine"] or "").strip().upper()
+        if row["status"] == "revoked":
+            state = "revoked"
+        elif exp and exp < now:
+            state = "expired"
+        elif bound:
+            state = "active"
+        else:
+            state = "new"
+        return {
+            "ok": True,
+            "key": key,
+            "status": state,
+            "expires_at": exp,
+            "days_left": max(0, int((exp - now) / 86400)) if exp else 0,
+            "bound": bool(bound),
+            "machine_match": bool(bound) and bound == machine,
+            "machine_hint": (bound[:4] + "-****-" + bound[-4:]) if len(bound) >= 8 else "",
+            "seen_count": int(row["seen_count"] or 0),
+            "last_seen": float(row["last_seen"] or 0),
+        }
+    finally:
+        con.close()
+
+
+def events(key: str, limit: int = 30) -> list[dict]:
+    """Activation / check / revoke audit trail for one key (newest first)."""
+    key = (key or "").strip().upper()
+    con = store.connect()
+    try:
+        rows = con.execute(
+            "select ts, action, machine, ip, detail from license_events"
+            " where key = ? order by id desc limit ?", (key, max(1, min(200, int(limit))))).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        con.close()
+
+
+def revoke(key: str, ip: str = "") -> bool:
+    key = (key or "").strip().upper()
+    con = store.connect()
+    try:
+        cur = con.execute("update licenses set status = 'revoked' where key = ?", (key,))
+        if cur.rowcount > 0:
+            _event(con, key, "revoke", "", ip, "revoked by admin")
         con.commit()
         return cur.rowcount > 0
     finally:
         con.close()
 
 def rebind(key: str, machine: str = "", ip: str = "") -> dict:
-    """Move a key to another machine (clears the binding). Returns status."""
+    """Move a key to another machine, or clear the binding when machine is empty.
+
+    A pre-bound machine is marked active right away (the desktop client still
+    has to activate once on that machine to fetch its ticket).
+    """
     key = (key or "").strip().upper()
     con = store.connect()
     try:
         row = con.execute("select * from licenses where key = ?", (key,)).fetchone()
         if not row:
             return {"ok": False, "error": "unknown key"}
+        m = (machine or "").strip().upper()
         con.execute("update licenses set machine = ?, activated_at = null, "
-                    "status = 'new' where key = ?", ((machine or "").strip().upper(), key))
+                    "status = ? where key = ?", (m, "active" if m else "new", key))
         con.execute("insert into license_events(key, ts, action, machine, ip, detail) "
                     "values (?, ?, 'rebind', ?, ?, ?)",
                     (key, time.time(), (machine or "").strip().upper(), ip, "rebind by admin"))

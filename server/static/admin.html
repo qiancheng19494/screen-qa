@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>屏幕问答 · 账号管理</title>
+<title>屏幕问答 · 管理后台</title>
 <style>
   :root{--bg:#0a0c10;--card:#131820;--line:#232b38;--tx:#e9ecf2;--dim:#98a2b3;--muted:#6a7486;
         --ac:#4d9dff;--ok:#3ddc84;--warn:#f5a623;--red:#ff6b6b;--shadow:0 20px 44px -32px rgba(77,157,255,.55)}
@@ -34,6 +34,32 @@
   .btn.ghost{background:transparent}
   .btn.sm{padding:5px 10px;border-radius:8px;font-size:12px}
   .btn:disabled{opacity:.55;cursor:default}
+  .sp{flex:1}
+
+  /* 标签页 */
+  .tabs{display:flex;gap:4px;margin:16px 0 0;border-bottom:1px solid var(--line)}
+  .tab{appearance:none;border:0;background:transparent;color:var(--dim);font:600 13.5px inherit;
+       padding:9px 14px;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;border-radius:8px 8px 0 0}
+  .tab:hover{color:var(--tx);background:rgba(120,150,190,.07)}
+  .tab.active{color:var(--ac);border-bottom-color:var(--ac)}
+  .lic{min-width:1000px}
+  .lic .ops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .lic .ops .btn.sm{justify-content:center;white-space:nowrap}
+  .lic .ops .btn.sm{padding:4px 7px;font-size:11.5px;border-radius:7px}
+  .keycell code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;color:var(--tx)}
+  .pill.warn{color:var(--warn);border-color:rgba(245,166,35,.42);background:rgba(245,166,35,.1)}
+  .evlist{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin-top:4px}
+  .ev{display:flex;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.3px;color:var(--dim)}
+  .ev:last-child{border-bottom:0}
+  .ev b{color:var(--tx);font-weight:600;font-size:12px;min-width:92px;font-family:ui-monospace,monospace}
+  .ev .m{font-family:ui-monospace,monospace;color:var(--dim)}
+  .ev .t{margin-left:auto;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .keybig{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:17px;font-weight:700;letter-spacing:.8px;
+          padding:12px 14px;border-radius:10px;background:rgba(77,157,255,.09);border:1px solid rgba(77,157,255,.28);
+          text-align:center;user-select:all;margin:6px 0 14px;color:var(--tx);word-break:break-all}
+  .field .lab{display:block;font-size:12px;color:var(--dim);margin:0 0 6px}
+  .modal .hint{color:var(--muted);font-size:11.8px;line-height:1.6;margin-top:10px}
+  .modal.wide{width:min(580px,94vw)}
 
   /* 登录门 */
   .gate{max-width:440px;margin:10vh auto 0;padding:24px}
@@ -103,7 +129,7 @@
 
   <!-- 令牌门 -->
   <section id="gate" class="glass gate">
-    <h2>账号管理后台</h2>
+    <h2>管理后台</h2>
     <p>输入管理令牌（服务器环境变量 SQA_ADMIN_TOKEN）后进入。</p>
     <label class="field"><input id="gateToken" type="password" placeholder="管理令牌" autocomplete="off" /></label>
     <div id="gateMsg" class="msg"></div>
@@ -120,16 +146,23 @@
         </svg>
       </div>
       <div>
-        <h1>屏幕问答 · 账号管理</h1>
+        <h1>屏幕问答 · 管理后台</h1>
         <div class="sub" id="subline">管理注册账号、额度与停用状态</div>
       </div>
       <div class="sp"></div>
+      <a class="btn ghost" href="/license" target="_blank" rel="noopener">授权中心</a>
       <button id="btnRefresh" class="btn">刷新</button>
       <button id="btnCsv" class="btn">导出 CSV</button>
       <button id="btnTheme" class="btn ghost">☀️ 日间</button>
       <button id="btnExit" class="btn ghost">退出</button>
     </div>
 
+    <div class="tabs">
+      <button class="tab active" data-view="users" type="button">账号管理</button>
+      <button class="tab" data-view="licenses" type="button">授权码</button>
+    </div>
+
+    <div id="viewUsers">
     <div class="stats" id="stats"></div>
 
     <section class="glass panel">
@@ -158,6 +191,40 @@
         <span>数据库：服务器 SQLite（data/sqa.db）</span>
       </div>
     </section>
+    </div><!-- /viewUsers -->
+
+    <!-- 授权码 -->
+    <div id="viewLicenses" class="hidden">
+      <div class="stats" id="licStats"></div>
+      <section class="glass panel">
+        <div class="toolbar">
+          <div class="search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.2-3.2"/>
+            </svg>
+            <input id="lq" placeholder="搜索授权码或客户备注（回车查询）" autocomplete="off" />
+          </div>
+          <button id="btnLicSearch" class="btn">查询</button>
+          <span class="q" id="licCountLine"></span>
+          <div class="sp"></div>
+          <button id="btnNewKey" class="btn primary">+ 生成授权码</button>
+        </div>
+        <div class="tw">
+          <table class="lic">
+            <thead><tr>
+              <th>授权码</th><th>状态</th><th>客户备注</th><th>到期时间</th><th>剩余</th>
+              <th>绑定机器</th><th>最近校验</th><th>操作</th>
+            </tr></thead>
+            <tbody id="licRows"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="foot">
+          <span id="licFootInfo"></span>
+          <span>·</span>
+          <span>授权码只用于桌面客户端（macOS / Windows）；网页版按账号额度使用，不需要授权码。</span>
+        </div>
+      </section>
+    </div>
   </div>
 
   <div id="toast" class="toast"></div>
@@ -281,18 +348,130 @@
     });
   }
 
+  // ---------- 授权码 ----------
+  var licCache = [];
+  var ACT_LABEL = {
+    "activate-ok": "激活成功", "reactivate": "重新激活", "activate-fail": "激活失败",
+    "check": "心跳校验", "revoke": "吊销", "rebind": "换绑", "extend": "续期"
+  };
+
+  function fmtMachine(v){
+    var s = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 16);
+    var out = [];
+    for (var i = 0; i < s.length; i += 4) out.push(s.slice(i, i + 4));
+    return out.join("-");
+  }
+
+  function licState(l){
+    if (l.status === "revoked") return "revoked";
+    var exp = Number(l.expires_at || 0);
+    if (exp && exp < Date.now() / 1000) return "expired";
+    if (l.machine) return "active";
+    return "new";
+  }
+
+  function licDays(l){
+    if (l.status === "revoked") return "已吊销";
+    var exp = Number(l.expires_at || 0);
+    if (!exp) return "—";
+    var left = Math.ceil((exp - Date.now() / 1000) / 86400);
+    return left > 0 ? ("剩 " + left + " 天") : "已到期";
+  }
+
+  function renderLicStats(items){
+    var now = Date.now() / 1000;
+    var active = items.filter(function(l){ return licState(l) === "active"; }).length;
+    var expiring = items.filter(function(l){
+      var e = Number(l.expires_at || 0);
+      return licState(l) === "active" && e > now && e - now <= 30 * 86400;
+    }).length;
+    var dead = items.filter(function(l){ var s = licState(l); return s === "expired" || s === "revoked"; }).length;
+    var cells = [
+      ["授权码总数", items.length, "共 " + items.filter(function(l){ return licState(l) === "new"; }).length + " 个待激活"],
+      ["使用中", active, "已绑定机器"],
+      ["30 天内到期", expiring, expiring ? "记得提醒客户续费" : "近期无到期"],
+      ["已过期 / 已吊销", dead, ""]
+    ];
+    $("licStats").innerHTML = cells.map(function(c){
+      return '<div class="stat"><div class="k">' + c[0] + '</div><div class="v">' + c[1] + '</div>' +
+             (c[2] ? '<div class="s">' + c[2] + '</div>' : '') + '</div>';
+    }).join("");
+  }
+
+  function renderLicenses(items){
+    licCache = items;
+    renderLicStats(items);
+    var q = ($("lq").value || "").trim().toUpperCase();
+    var list = q ? items.filter(function(l){
+      return (l.key || "").indexOf(q) >= 0 || (l.note || "").toUpperCase().indexOf(q) >= 0;
+    }) : items;
+    $("licCountLine").textContent = "共 " + items.length + " 个授权码" + (q ? "，匹配 " + list.length : "");
+    $("licFootInfo").textContent = "最近刷新 " + fmtTime(Date.now() / 1000);
+    if (!list.length) {
+      $("licRows").innerHTML = '<tr><td colspan="8" class="empty">' +
+        (q ? "没有匹配的授权码" : "还没有授权码，点右上角「+ 生成授权码」") + "</td></tr>";
+      return;
+    }
+    $("licRows").innerHTML = list.map(function(l){
+      var st = licState(l);
+      var pill = st === "active" ? '<span class="pill on">使用中</span>' :
+                 st === "new" ? '<span class="pill warn">待激活</span>' :
+                 st === "expired" ? '<span class="pill off">已过期</span>' :
+                 '<span class="pill off">已吊销</span>';
+      var ops = '<button class="btn sm" data-act="copy" data-k="' + esc(l.key) + '">复制</button>' +
+                '<button class="btn sm" data-act="events" data-k="' + esc(l.key) + '">记录</button>' +
+                '<button class="btn sm" data-act="extend" data-k="' + esc(l.key) + '">续期</button>' +
+                '<button class="btn sm" data-act="rebind" data-k="' + esc(l.key) + '">换绑</button>' +
+                (st === "revoked" ? "" : '<button class="btn sm" data-act="revoke" data-k="' + esc(l.key) + '">吊销</button>');
+      return "<tr>" +
+        '<td class="keycell"><code>' + esc(l.key) + "</code></td>" +
+        "<td>" + pill + "</td>" +
+        '<td class="q">' + esc(l.note || "—") + "</td>" +
+        '<td class="q">' + fmtTime(l.expires_at) + "</td>" +
+        '<td class="q">' + licDays(l) + "</td>" +
+        '<td class="q">' + (l.machine ? esc(l.machine) : "未绑定") + "</td>" +
+        '<td class="q">' + fmtTime(l.last_seen) + " · " + (l.seen_count || 0) + " 次</td>" +
+        '<td><div class="ops">' + ops + "</div></td></tr>";
+    }).join("");
+  }
+
+  function loadLicenses(){
+    return api("/api/admin/licenses").then(function(j){
+      renderLicenses(j.licenses || []);
+    });
+  }
+
+  function copyText(t){
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(function(){ toast("已复制"); },
+        function(){ toast("复制失败，请手动选择文本", true); });
+      return;
+    }
+    var ta = document.createElement("textarea");
+    ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); toast("已复制"); } catch (e) { toast("复制失败，请手动选择文本", true); }
+    ta.remove();
+  }
+
   // ---------- 数据加载 ----------
   function loadAll(){
     var q = $("q").value.trim();
     return Promise.all([
       api("/api/admin/overview"),
-      api("/api/admin/users?limit=200&q=" + encodeURIComponent(q))
+      api("/api/admin/users?limit=200&q=" + encodeURIComponent(q)),
+      api("/api/admin/licenses").catch(function(e){
+        if (e.status === 503) return {licenses: []};   // 授权模块未部署时账号后台仍可用
+        throw e;
+      })
     ]).then(function(res){
       renderStats(res[0].overview);
       renderRows(res[1]);
+      renderLicenses(res[2].licenses || []);
       $("gate").classList.add("hidden");
       $("app").classList.remove("hidden");
-      $("subline").textContent = "已连接 · " + (res[0].overview.users) + " 个账号";
+      $("subline").textContent = "已连接 · " + res[0].overview.users + " 个账号 · " +
+        (res[2].licenses || []).length + " 个授权码";
     });
   }
 
@@ -343,27 +522,131 @@
   }
 
   // ---------- 弹窗 ----------
-  function openModal(cfg){
+  function openDialog(title, desc, html, okText, danger, onOk, wide){
     var box = $("modalBox");
-    box.innerHTML = "<h3>" + esc(cfg.title) + "</h3><p>" + esc(cfg.desc) + "</p>" +
-      (cfg.value !== undefined ? '<label class="field"><input id="modalInput" value="' + esc(cfg.value) + '" /></label>' : "") +
-      '<div class="row"><button class="btn" id="modalCancel">取消</button>' +
-      '<button class="btn ' + (cfg.danger ? "" : "primary") + '" id="modalOk">' + esc(cfg.okText || "确定") + "</button></div>";
+    var closeOnly = okText === "关闭";
+    box.className = "modal glass" + (wide ? " wide" : "");
+    box.innerHTML = "<h3>" + esc(title) + "</h3><p>" + esc(desc || "") + "</p>" + (html || "") +
+      '<div class="row">' + (closeOnly ? "" : '<button class="btn" id="modalCancel">取消</button>') +
+      '<button class="btn ' + (danger ? "" : "primary") + '" id="modalOk">' + esc(okText || "确定") + "</button></div>";
     $("modalMask").classList.remove("hidden");
     var ok = $("modalOk");
     var busy = false;
     ok.onclick = function(){
       if (busy) return;
-      var v = cfg.value !== undefined ? ($("modalInput").value || "") : undefined;
       busy = true;
-      Promise.resolve(cfg.onOk(v)).catch(function(e){ toast(e.message || "操作失败", true); busy = false; });
+      Promise.resolve(onOk()).then(function(){ busy = false; })
+        .catch(function(e){ toast(e.message || "操作失败", true); busy = false; });
     };
-    $("modalCancel").onclick = closeModal;
+    var cancel = $("modalCancel");
+    if (cancel) cancel.onclick = closeModal;
     $("modalMask").onclick = function(e){ if (e.target === $("modalMask")) closeModal(); };
-    var inp = $("modalInput");
-    if (inp) { inp.focus(); inp.select(); inp.onkeydown = function(e){ if (e.key === "Enter") ok.click(); }; }
+    var first = box.querySelector("input,select");
+    if (first) {
+      first.focus();
+      if (first.select) first.select();
+      first.onkeydown = function(e){ if (e.key === "Enter") ok.click(); };
+    }
   }
+
+  function openModal(cfg){
+    var hasValue = cfg.value !== undefined;
+    openDialog(cfg.title, cfg.desc,
+      hasValue ? '<label class="field"><input id="modalInput" value="' + esc(cfg.value) + '" /></label>' : "",
+      cfg.okText || "确定", cfg.danger, function(){
+        return cfg.onOk(hasValue ? ($("modalInput") ? ($("modalInput").value || "") : "") : undefined);
+      });
+  }
+
   function closeModal(){ $("modalMask").classList.add("hidden"); }
+
+  function showNewKey(key){
+    var box = $("modalBox");
+    box.className = "modal glass";
+    box.innerHTML = "<h3>授权码已生成</h3><p>已复制到剪贴板。把它发给客户，客户端「授权…」或网页 /license 里输入授权码 + 机器码即可激活。</p>" +
+      '<div class="keybig">' + esc(key) + "</div>" +
+      '<div class="row"><button class="btn" id="btnCopyKey">复制</button>' +
+      '<button class="btn primary" id="modalOk">完成</button></div>';
+    $("modalMask").classList.remove("hidden");
+    $("btnCopyKey").onclick = function(){ copyText(key); };
+    $("modalOk").onclick = closeModal;
+    $("modalMask").onclick = function(e){ if (e.target === $("modalMask")) closeModal(); };
+    copyText(key);
+  }
+
+  function newKeyDialog(){
+    openDialog("生成授权码",
+      "生成后立即生效。授权码只在第一次激活时绑定机器，之后换机需要「换绑」。",
+      '<label class="field"><span class="lab">有效天数（1 ~ 36500）</span><input id="nkDays" type="number" value="365" min="1" max="36500" /></label>' +
+      '<label class="field"><span class="lab">客户备注（可空）</span><input id="nkNote" maxlength="120" placeholder="如：张三-微信名" /></label>' +
+      '<label class="field"><span class="lab">绑定机器数（1 ~ 20）</span><input id="nkMach" type="number" value="1" min="1" max="20" /></label>' +
+      '<div class="hint">网页版不需要授权码；这个码只给桌面客户端用。</div>',
+      "生成", false, function(){
+        var days = parseInt($("nkDays").value, 10);
+        var mach = parseInt($("nkMach").value, 10);
+        if (!(days >= 1 && days <= 36500)) { toast("天数需在 1 ~ 36500 之间", true); return; }
+        if (!(mach >= 1 && mach <= 20)) { toast("机器数需在 1 ~ 20 之间", true); return; }
+        return api("/api/admin/newkey", {
+          body: {days: days, note: ($("nkNote").value || "").trim(), machines: mach}
+        }).then(function(j){
+          closeModal(); showNewKey(j.key); return loadLicenses();
+        });
+      });
+  }
+
+  function extendDialog(l){
+    openDialog("续期 · " + l.key,
+      "当前到期时间 " + fmtTime(l.expires_at) + "。续期从当前到期日或今天（取较晚者）往后顺延，客户端下次校验即生效。",
+      '<label class="field"><span class="lab">延长天数（1 ~ 3650）</span><input id="exDays" type="number" value="365" min="1" max="3650" /></label>',
+      "续期", false, function(){
+        var d = parseInt($("exDays").value, 10);
+        if (!(d >= 1 && d <= 3650)) { toast("天数需在 1 ~ 3650 之间", true); return; }
+        return api("/api/admin/license/extend", {body: {key: l.key, days: d}}).then(function(j){
+          toast("已续期到 " + fmtTime(j.expires_at)); closeModal(); return loadLicenses();
+        });
+      });
+  }
+
+  function rebindDialog(l){
+    openDialog("换绑机器 · " + l.key,
+      "当前绑定：" + (l.machine || "未绑定") + "。保存后授权码恢复为「待激活」，客户在新电脑重新激活即可，到期时间不变。留空表示解绑。",
+      '<label class="field"><span class="lab">新机器码</span><input id="rbMach" value="' + esc(l.machine || "") + '" placeholder="XXXX-XXXX-XXXX-XXXX" maxlength="19" /></label>' +
+      '<div class="hint">机器码在客户端的「授权…」窗口里点「复制机器码」获得。</div>',
+      "保存", false, function(){
+        var m = fmtMachine($("rbMach").value);
+        if (m && m.length !== 19) { toast("机器码格式应为 XXXX-XXXX-XXXX-XXXX", true); return; }
+        return api("/api/admin/license/rebind", {body: {key: l.key, machine: m}}).then(function(){
+          toast("已换绑"); closeModal(); return loadLicenses();
+        });
+      });
+    var rb = $("rbMach");
+    if (rb) rb.oninput = function(){ this.value = fmtMachine(this.value); };
+  }
+
+  function revokeLic(l){
+    openDialog("吊销授权码 · " + l.key,
+      "吊销后该授权码立即失效：客户端下次校验会提示「已吊销」，也不能再激活。此操作不可撤回，确定？",
+      "", "吊销", true, function(){
+        return api("/api/admin/license/revoke", {body: {key: l.key}}).then(function(){
+          toast("已吊销"); closeModal(); return loadLicenses();
+        });
+      });
+  }
+
+  function eventsDialog(l){
+    api("/api/admin/license/events?key=" + encodeURIComponent(l.key)).then(function(j){
+      var evs = j.events || [];
+      var html = evs.length ? '<div class="evlist">' + evs.map(function(e){
+        var act = ACT_LABEL[e.action] || e.action;
+        return '<div class="ev"><b>' + esc(act) + "</b>" +
+          '<span class="m">' + esc(e.machine || "—") + "</span>" +
+          (e.ip ? '<span class="m">' + esc(e.ip) + "</span>" : "") +
+          '<span class="t">' + fmtTime(e.ts) + "</span></div>";
+      }).join("") + "</div>" : '<div class="hint">这个授权码还没有激活/校验记录。</div>';
+      openDialog("授权记录 · " + l.key, "最近 50 条激活、校验、续期、换绑记录（新到旧）。",
+        html, "关闭", false, function(){ closeModal(); }, true);
+    }).catch(function(e){ toast(e.message || "加载失败", true); });
+  }
 
   // ---------- 登录门 ----------
   function enter(){
@@ -373,9 +656,8 @@
     $("gateBtn").disabled = true;
     $("gateMsg").textContent = "验证中…";
     $("gateMsg").className = "msg";
-    api("/api/admin/overview").then(function(){
+    loadAll().then(function(){
       sessionStorage.setItem(TOKEN_KEY, token);
-      return loadAll();
     }).catch(function(e){
       $("gateMsg").textContent = e.status === 403 ? "令牌不对（或服务器未设置 SQA_ADMIN_TOKEN）" : ("连接失败：" + e.message);
       $("gateMsg").className = "msg err";
@@ -407,6 +689,35 @@
     if (act === "quota") setQuota(u);
     else if (act === "toggle") toggleStatus(u);
     else if (act === "revoke") revoke(u);
+  };
+
+  // ---------- 视图切换 / 授权码事件 ----------
+  function showView(name){
+    document.querySelectorAll(".tab").forEach(function(b){
+      b.classList.toggle("active", b.getAttribute("data-view") === name);
+    });
+    $("viewUsers").classList.toggle("hidden", name !== "users");
+    $("viewLicenses").classList.toggle("hidden", name !== "licenses");
+    if (name === "licenses") loadLicenses().catch(function(e){ toast(e.message || "加载失败", true); });
+  }
+  document.querySelectorAll(".tab").forEach(function(b){
+    b.onclick = function(){ showView(b.getAttribute("data-view")); };
+  });
+  $("btnNewKey").onclick = newKeyDialog;
+  $("btnLicSearch").onclick = function(){ renderLicenses(licCache); };
+  $("lq").onkeydown = function(e){ if (e.key === "Enter") renderLicenses(licCache); };
+  $("licRows").onclick = function(e){
+    var b = e.target.closest("button[data-act]");
+    if (!b) return;
+    var key = b.getAttribute("data-k");
+    var l = licCache.filter(function(x){ return x.key === key; })[0];
+    if (!l) return;
+    var act = b.getAttribute("data-act");
+    if (act === "copy") copyText(l.key);
+    else if (act === "extend") extendDialog(l);
+    else if (act === "rebind") rebindDialog(l);
+    else if (act === "revoke") revokeLic(l);
+    else if (act === "events") eventsDialog(l);
   };
 
   // 从 ?token= 直接进入（方便收藏/脚本）

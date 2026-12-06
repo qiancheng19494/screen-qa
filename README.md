@@ -584,3 +584,34 @@ docker compose up -d --build
 ```
 
 然后打开 https://q.wuyolo.com/admin 输入同一个令牌即可。
+
+## 授权中心（/license）与授权码管理
+
+桌面客户端（macOS 菜单栏版 / Windows 桌面版）是**一机一码**授权；网页版按账号 + 每日额度使用，**不需要授权码**。
+
+- 公开页 `https://q.wuyolo.com/license`：填授权码 + 机器码即可激活或查询到期时间、剩余天数、绑定机器（机器码打码显示），并附换机 / 重装 / "已绑定其他电脑"等说明。
+- 后台 `https://q.wuyolo.com/admin` →「授权码」标签：生成授权码（天数 / 备注 / 机器数）、按授权码或备注搜索、续期、换绑（机器码留空即解绑）、吊销，以及每个授权码的激活 / 心跳 / 换绑审计记录；支持一键复制。
+- 后台与授权码接口都用请求头 `X-Admin-Token` 鉴权（环境变量 `SQA_ADMIN_TOKEN`）；没配置令牌时管理接口直接 403。
+
+在服务器上用命令行发码（`server/` 目录）：
+
+```bash
+python3 genkey.py new --days 365 --note 客户名
+python3 genkey.py list
+python3 genkey.py extend SQA-XXXX-XXXX-XXXX --days 30
+python3 genkey.py rebind SQA-XXXX-XXXX-XXXX --machine ABCD-EFGH-JKLM-NPQR   # 机器码留空 = 解绑
+python3 genkey.py revoke SQA-XXXX-XXXX-XXXX
+```
+
+机器码在客户端「授权…」窗口里点「复制机器码」，形如 `ABCD-EFGH-JKLM-NPQR`；授权码形如 `SQA-XXXX-XXXX-XXXX`。
+
+本地自测：
+
+```bash
+cd server
+SQA_DB=/tmp/sqa-test.db SQA_ADMIN_TOKEN=test python3 app.py --port 8080
+# 打开 http://127.0.0.1:8080/license 与 /admin?token=test
+python3 -m unittest -v test_licensing          # 授权逻辑单测
+```
+
+> **安全提示**：`server/license_priv.json`（票据签名私钥）目前**仍在公开仓库里**，且与客户端内置公钥配对，意味着任何人都能伪造授权票据。要让授权真正防破解，需要生成新密钥对、更新客户端内置公钥，并把私钥移出仓库（只放在服务器上）。在轮换之前，授权码只能防君子。

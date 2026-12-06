@@ -78,6 +78,23 @@ def _cost(pt: int, ct: int) -> float:
     return (pt or 0) / 1e6 * 2.0 + (ct or 0) / 1e6 * 8.0
 
 
+_KEY_RE = re.compile(r"^SQA(?:-[A-Z0-9]{4}){3}$")
+_MACHINE_RE = re.compile(r"^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){3}$")
+
+
+def _license_args(body: dict, need_machine: bool = False):
+    """Normalise + validate license form input, shared by web and admin."""
+    key = "".join(str(body.get("key") or "").split()).upper()
+    machine = "".join(str(body.get("machine") or "").split()).upper()
+    if not _KEY_RE.match(key):
+        return "", "", "授权码格式应为 SQA-XXXX-XXXX-XXXX"
+    if need_machine and not machine:
+        return "", "", "请填写机器码"
+    if machine and not _MACHINE_RE.match(machine):
+        return "", "", "机器码格式应为 XXXX-XXXX-XXXX-XXXX"
+    return key, machine, ""
+
+
 def upstream_chat(payload: dict, stream_cb=None) -> dict:
     """调用上游；stream_cb 有值时走流式并把增量回调出去。"""
     if MOCK:
@@ -205,6 +222,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("index.html")
         if path == "/admin":
             return self._static("admin.html")
+        if path == "/license":
+            return self._static("license.html")
         if path.startswith("/static/"):
             return self._static(path[len("/static/"):])
         if path == "/api/errors":
@@ -258,6 +277,13 @@ class Handler(BaseHTTPRequestHandler):
             if licensing is None:
                 return self._json({"error": "授权模块未部署"}, 503)
             return self._json({"licenses": licensing.list_licenses(200)})
+        if path == "/api/admin/license/events":
+            if not _admin_ok(self.headers.get("X-Admin-Token", "")):
+                return self._json({"error": "forbidden"}, 403)
+            if licensing is None:
+                return self._json({"error": "授权模块未部署"}, 503)
+            key = (parse_qs(urlparse(self.path).query).get("key") or [""])[0]
+            return self._json({"events": licensing.events(key, 50)})
         if path in ("/api/admin/overview", "/api/admin/users", "/api/admin/export.csv"):
             if not _admin_ok(self.headers.get("X-Admin-Token", "")
                              or (parse_qs(urlparse(self.path).query).get("token") or [""])[0]):
@@ -293,7 +319,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
-        limit, bucket = (12, "auth") if path in ("/api/login", "/api/register") else (60, "post")
+        if path in ("/api/license/activate", "/api/license/status"):
+            limit, bucket = 10, "license"
+        elif path in ("/api/login", "/api/register"):
+            limit, bucket = 12, "auth"
+        else:
+            limit, bucket = 60, "post"
         if self._limited(bucket, limit, 60.0):
             return
         try:
@@ -321,7 +352,18 @@ class Handler(BaseHTTPRequestHandler):
                 b = self._body()
                 if licensing is None:
                     return self._json({"ok": False, "error": "授权模块未部署"}, 503)
-                return self._json(licensing.activate(b.get("key", ""), b.get("machine", ""), self._ip()))
+                key, machine, err = _license_args(b, need_machine=True)
+                if err:
+                    return self._json({"ok": False, "error": err, "field": "input"}, 400)
+                return self._json(licensing.activate(key, machine, self._ip()))
+            if path == "/api/license/status":
+                b = self._body()
+                if licensing is None:
+                    return self._json({"ok": False, "error": "授权模块未部署"}, 503)
+                key, machine, err = _license_args(b)
+                if err:
+                    return self._json({"ok": False, "error": err, "field": "input"}, 400)
+                return self._json(licensing.inspect(key, machine))
             if path == "/api/license/check":
                 b = self._body()
                 if licensing is None:
@@ -331,12 +373,33 @@ class Handler(BaseHTTPRequestHandler):
                 if not _admin_ok(self.headers.get("X-Admin-Token", "")):
                     return self._json({"error": "forbidden"}, 403)
                 b = self._body()
-                days = int(b.get("days", 365) or 365)
+                days = max(1, min(36500, int(b.get("days", 365) or 365)))
+                machines = max(1, min(20, int(b.get("machines", 1) or 1)))
                 if licensing is None:
                     return self._json({"error": "授权模块未部署"}, 503)
                 k = licensing.new_key(days=days, note=str(b.get("note", ""))[:120],
-                                      machine_limit=int(b.get("machines", 1) or 1))
-                return self._json({"key": k, "days": days})
+                                      machine_limit=machines)
+                return self._json({"key": k, "days": days, "machines": machines})
+            if path in ("/api/admin/license/revoke", "/api/admin/license/rebind",
+                        "/api/admin/license/extend"):
+                if not _admin_ok(self.headers.get("X-Admin-Token", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                if licensing is None:
+                    return self._json({"error": "授权模块未部署"}, 503)
+                b = self._body()
+                key = str(b.get("key", "")).strip().upper()
+                if not key:
+                    return self._json({"ok": False, "error": "need key"}, 400)
+                if path.endswith("/revoke"):
+                    ok = licensing.revoke(key, self._ip())
+                    return self._json({"ok": ok} if ok else {"ok": False, "error": "unknown key"})
+                if path.endswith("/rebind"):
+                    machine = str(b.get("machine", "")).strip().upper()
+                    if machine and not _MACHINE_RE.match(machine):
+                        return self._json({"ok": False, "error": "机器码格式应为 XXXX-XXXX-XXXX-XXXX"}, 400)
+                    return self._json(licensing.rebind(key, machine, self._ip()))
+                days = max(1, min(3650, int(b.get("days", 30) or 30)))
+                return self._json(licensing.extend(key, days, self._ip()))
             if path in ("/api/admin/quota", "/api/admin/status", "/api/admin/revoke"):
                 if not _admin_ok(self.headers.get("X-Admin-Token", "")):
                     return self._json({"error": "forbidden"}, 403)
