@@ -52,6 +52,21 @@ CREATE TABLE IF NOT EXISTS errors (
   payload TEXT NOT NULL,
   PRIMARY KEY (user_id, uid)
 );
+
+CREATE TABLE IF NOT EXISTS announcements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS redeem_codes (
+  code TEXT PRIMARY KEY,
+  tokens INTEGER NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL,
+  used_by INTEGER,
+  used_at REAL
+);
 """
 
 
@@ -386,3 +401,102 @@ def admin_export_rows() -> list[dict]:
             "last_used": time.strftime("%Y-%m-%d %H:%M", time.localtime(r["last_used"])) if r["last_used"] else "",
         })
     return out
+
+# ---------------------------------------------------------------- 公告 / 兑换码
+
+_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def _fmt_ts(ts) -> str:
+    return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts)) if ts else ""
+
+
+def set_announcement(text: str) -> int:
+    text = (text or "").strip()[:500]
+    now = time.time()
+    with connect() as con:
+        con.execute("UPDATE announcements SET active=0")
+        if not text:
+            return 0
+        cur = con.execute("INSERT INTO announcements(text, active, created_at) VALUES(?,1,?)",
+                          (text, now))
+        return int(cur.lastrowid)
+
+
+def get_announcement() -> dict | None:
+    with connect() as con:
+        r = con.execute("SELECT id, text, created_at FROM announcements WHERE active=1 "
+                        "ORDER BY id DESC LIMIT 1").fetchone()
+    if not r:
+        return None
+    return {"id": int(r["id"]), "text": r["text"], "created_at": _fmt_ts(r["created_at"])}
+
+
+def _new_code() -> str:
+    raw = "".join(secrets.choice(_CODE_ALPHABET) for _ in range(12))
+    return "RDM-" + raw[:4] + "-" + raw[4:8] + "-" + raw[8:]
+
+
+def new_redeem_batch(tokens: int, count: int, note: str = "") -> list[str]:
+    tokens, count = int(tokens), int(count)
+    if not 1 <= tokens <= 10_000_000:
+        raise ValueError("额度需在 1 ~ 10000000 之间")
+    if not 1 <= count <= 200:
+        raise ValueError("数量需在 1 ~ 200 之间")
+    note = (note or "").strip()[:120]
+    out: list[str] = []
+    with connect() as con:
+        for _ in range(count):
+            for _try in range(6):
+                code = _new_code()
+                if not con.execute("SELECT 1 FROM redeem_codes WHERE code=?", (code,)).fetchone():
+                    con.execute("INSERT INTO redeem_codes(code, tokens, note, created_at) "
+                                "VALUES(?,?,?,?)", (code, tokens, note, time.time()))
+                    out.append(code)
+                    break
+    return out
+
+
+def redeem_code(code: str, uid: int) -> tuple[bool, str, int]:
+    """使用兑换码，把 tokens 永久加到该账号的每日额度上。"""
+    code = (code or "").strip().upper()
+    if len(code) != 18 or not code.startswith("RDM-"):
+        return False, "兑换码格式应为 RDM-XXXX-XXXX-XXXX", 0
+    with connect() as con:
+        row = con.execute("SELECT * FROM redeem_codes WHERE code=?", (code,)).fetchone()
+        if not row:
+            return False, "兑换码不存在", 0
+        if row["used_by"]:
+            return False, "这个兑换码已经被使用", 0
+        u = con.execute("SELECT id, quota_day FROM users WHERE id=?", (int(uid),)).fetchone()
+        if not u:
+            return False, "账号不存在", 0
+        newq = min(10_000_000, int(u["quota_day"]) + int(row["tokens"]))
+        con.execute("UPDATE redeem_codes SET used_by=?, used_at=? WHERE code=?",
+                    (int(uid), time.time(), code))
+        con.execute("UPDATE users SET quota_day=? WHERE id=?", (newq, int(uid)))
+    return True, "兑换成功，每日额度 +%d tokens" % int(row["tokens"]), int(row["tokens"])
+
+
+def list_redeem(limit: int = 200) -> list[dict]:
+    limit = max(1, min(500, int(limit)))
+    with connect() as con:
+        rows = con.execute(
+            "SELECT r.code, r.tokens, r.note, r.created_at, r.used_at, u.name used_name "
+            "FROM redeem_codes r LEFT JOIN users u ON u.id=r.used_by "
+            "ORDER BY r.created_at DESC LIMIT ?", (limit,)).fetchall()
+    return [{"code": r["code"], "tokens": int(r["tokens"]), "note": r["note"] or "",
+             "created_at": _fmt_ts(r["created_at"]), "used_by": r["used_name"] or "",
+             "used_at": _fmt_ts(r["used_at"])} for r in rows]
+
+
+def revoke_code(code: str) -> str:
+    code = (code or "").strip().upper()
+    with connect() as con:
+        row = con.execute("SELECT used_by FROM redeem_codes WHERE code=?", (code,)).fetchone()
+        if not row:
+            return "兑换码不存在"
+        if row["used_by"]:
+            return "已使用的兑换码不能撤销"
+        con.execute("DELETE FROM redeem_codes WHERE code=?", (code,))
+    return ""

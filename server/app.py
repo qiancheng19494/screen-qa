@@ -317,6 +317,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "授权模块未部署"}, 503)
             key = (parse_qs(urlparse(self.path).query).get("key") or [""])[0]
             return self._json({"events": licensing.events(key, 50)})
+        if path == "/api/announcement":
+            return self._json({"announcement": store.get_announcement()})
+        if path in ("/api/admin/announcement", "/api/admin/redeem/list"):
+            if not _admin_ok(self.headers.get("X-Admin-Token", "")
+                             or (parse_qs(urlparse(self.path).query).get("token") or [""])[0]):
+                return self._json({"error": "forbidden"}, 403)
+            if path == "/api/admin/announcement":
+                return self._json({"announcement": store.get_announcement()})
+            return self._json({"codes": store.list_redeem(300)})
         if path in ("/api/admin/overview", "/api/admin/users", "/api/admin/export.csv"):
             if not _admin_ok(self.headers.get("X-Admin-Token", "")
                              or (parse_qs(urlparse(self.path).query).get("token") or [""])[0]):
@@ -356,6 +365,8 @@ class Handler(BaseHTTPRequestHandler):
             limit, bucket = 10, "license"
         elif path in ("/api/login", "/api/register"):
             limit, bucket = 12, "auth"
+        elif path == "/api/redeem":
+            limit, bucket = 10, "redeem"
         else:
             limit, bucket = 60, "post"
         if self._limited(bucket, limit, 60.0):
@@ -445,6 +456,30 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     err = store.admin_revoke(name)
                 return self._json({"ok": True}) if not err else self._json({"error": err}, 400)
+            if path == "/api/admin/announcement":
+                if not _admin_ok(self.headers.get("X-Admin-Token", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                b = self._body()
+                store.set_announcement(str(b.get("text") or ""))
+                return self._json({"ok": True, "announcement": store.get_announcement()})
+            if path == "/api/admin/redeem/new":
+                if not _admin_ok(self.headers.get("X-Admin-Token", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                b = self._body()
+                try:
+                    codes = store.new_redeem_batch(int(b.get("tokens") or 0),
+                                                   int(b.get("count") or 0),
+                                                   str(b.get("note") or ""))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+                return self._json({"ok": True, "codes": codes,
+                                   "tokens": int(b.get("tokens") or 0)})
+            if path == "/api/admin/redeem/revoke":
+                if not _admin_ok(self.headers.get("X-Admin-Token", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                b = self._body()
+                err = store.revoke_code(str(b.get("code") or ""))
+                return self._json({"ok": True}) if not err else self._json({"error": err}, 400)
             if path == "/api/error":
                 u = self._user()
                 if not u:
@@ -461,6 +496,15 @@ class Handler(BaseHTTPRequestHandler):
                     "uid": _hl.sha1((str(_t.time()) + rec["text"]).encode()).hexdigest()[:16],
                     "ts": rec["ts"], "payload": _json.dumps(rec, ensure_ascii=False)}])
                 return self._json({"saved": 1})
+            if path == "/api/redeem":
+                u = self._user()
+                if not u:
+                    return self._json({"error": "未登录"}, 401)
+                b = self._body()
+                ok, msg, n = store.redeem_code(str(b.get("code") or ""), int(u["id"]))
+                if not ok:
+                    return self._json({"ok": False, "error": msg}, 400)
+                return self._json({"ok": True, "message": msg, "tokens": n})
             if path == "/api/history/delete":
                 u = self._user()
                 if not u:

@@ -133,10 +133,26 @@
   :root[data-theme="light"] .auth-tab.is-on{color:#0b3a7a;background:linear-gradient(145deg,rgba(37,99,235,.15),rgba(37,99,235,.07))}
   :root[data-theme="light"] .auth-msg.err{color:#d33}
   @media (max-width:520px){.auth{padding:16px}.auth-titles .sub{font-size:12px}}
+
+  .notice[hidden],.redeem[hidden]{display:none}
+  .notice{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:11px 14px;
+          border-radius:12px;border:1px solid rgba(77,157,255,.35);
+          background:linear-gradient(180deg,rgba(77,157,255,.14),rgba(77,157,255,.05));
+          font-size:13.5px;line-height:1.55;color:var(--tx)}
+  .notice .ni{flex:0 0 auto;font-size:15px;line-height:1.4}
+  .redeem{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;align-items:center}
+  .redeem input{flex:1;min-width:170px;height:38px;border-radius:9px;border:1px solid var(--line);
+                background:rgba(0,0,0,.18);color:var(--tx);padding:0 12px;font:13.5px inherit;outline:none;
+                letter-spacing:.4px}
+  .redeem input:focus{border-color:var(--ac)}
+  .redeem button{height:38px;padding:0 16px;border-radius:9px;border:0;background:var(--ac);
+                 color:#06101f;font:700 13.5px inherit;cursor:pointer}
+  .redeem button:disabled{opacity:.6;cursor:default}
 </style>
 </head>
 <body>
 <div class="wrap">
+  <div class="notice" id="notice" hidden><span class="ni">📣</span><span id="noticeText"></span></div>
   <h1>屏幕问答 · 网页版</h1>
   <div class="sub">把题目粘进来（英文/中文都行）。手机上也能用。</div>
 
@@ -197,6 +213,11 @@
     <div class="quota" id="quotaBox" hidden>
       <div class="qlab"><span>今日额度</span><span id="quotaText">—</span></div>
       <div class="qbar"><i id="quotaFill"></i></div>
+    </div>
+    <div class="redeem" id="redeemBox" hidden>
+      <input id="redeemCode" maxlength="20" placeholder="兑换码 RDM-XXXX-XXXX-XXXX" autocomplete="off" spellcheck="false">
+      <button type="button" id="btnRedeem">兑换额度</button>
+      <span class="sub" id="redeemMsg" style="margin:0"></span>
     </div>
   </div>
 
@@ -320,6 +341,8 @@ function applyLoggedIn(name) {
   authEls.sub.textContent = "今天也把题目交给它吧";
   authEls.meName.textContent = name || "已登录";
   authEls.avatar.textContent = (name || "U").slice(0, 1).toUpperCase();
+  $("redeemBox").hidden = false;
+  $("redeemMsg").textContent = "";
   authMsg("");
 }
 function applyLoggedOut() {
@@ -332,6 +355,7 @@ function applyLoggedOut() {
   $("statCard").style.display = "none";
   $("histCard").style.display = "none";
   $("quotaBox").hidden = true;
+  $("redeemBox").hidden = true;
   $("followCard").style.display = "none";
   setMode("login");
 }
@@ -359,7 +383,7 @@ async function submitAuth() {
       try { localStorage.setItem("sqa_token", token); localStorage.setItem("sqa_user", shown); } catch (e) {}
       applyLoggedIn(shown);
       authMsg(AUTH.mode === "login" ? "登录成功" : "注册成功，已自动登录", "ok");
-      loadStats(); loadHistory(); loadQuota();
+      loadStats(); loadHistory(); loadQuota(); loadNotice();
       return;
     }
     authMsg(j.error || (AUTH.mode === "login" ? "登录失败：用户名或密码不对" : "注册失败：换个用户名试试"), "err");
@@ -467,7 +491,18 @@ try {
   const pre = new URLSearchParams(location.search).get("q");
   if (pre) { $("q").value = pre; $("q").focus(); }
 } catch (e) {}
+loadNotice();
 loadQuota();
+$("btnRedeem").onclick = redeemCode;
+$("redeemCode").addEventListener("input", function(){
+  var v = this.value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (v.indexOf("RDM") === 0) {
+    var rest = v.slice(3).replace(/[^A-Z0-9]/g, "").slice(0, 12);
+    var parts = [rest.slice(0,4), rest.slice(4,8), rest.slice(8,12)].filter(Boolean);
+    this.value = "RDM" + (parts.length ? "-" + parts.join("-") : "");
+  }
+});
+$("redeemCode").addEventListener("keydown", function(e){ if (e.key === "Enter") redeemCode(); });
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
@@ -486,6 +521,40 @@ function showFollow(text, answer){
   const card = $("followCard");
   card.style.display = lastSolve.text ? "block" : "none";
   $("fuThread").hidden = true; $("fuThread").innerHTML = ""; $("fuMsg").textContent = "";
+}
+
+async function loadNotice(){
+  try {
+    const r = await fetch("/api/announcement");
+    const j = await r.json();
+    const a = j.announcement;
+    if (!a || !a.text) { $("notice").hidden = true; return; }
+    $("noticeText").textContent = a.text;
+    $("notice").hidden = false;
+  } catch (e) {}
+}
+
+async function redeemCode(){
+  const code = $("redeemCode").value.trim().toUpperCase();
+  const btn = $("btnRedeem"), msg = $("redeemMsg");
+  if (!code) { msg.textContent = "先填兑换码"; return; }
+  btn.disabled = true; msg.textContent = "兑换中…";
+  try {
+    const r = await fetch("/api/redeem", {
+      method: "POST",
+      headers: Object.assign({"Content-Type": "application/json"}, H()),
+      body: JSON.stringify({code: code})
+    });
+    const j = await r.json();
+    if (!r.ok) { msg.textContent = j.error || "兑换失败"; return; }
+    msg.textContent = j.message || "兑换成功";
+    $("redeemCode").value = "";
+    loadQuota();
+  } catch (e) {
+    msg.textContent = "网络出错，请稍后再试";
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 async function loadQuota(){

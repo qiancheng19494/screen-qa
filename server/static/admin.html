@@ -122,6 +122,25 @@
   .modal p{margin:0 0 14px;color:var(--dim);font-size:12.5px}
   .modal .row{display:flex;gap:10px;justify-content:flex-end;margin-top:14px}
   .theme-btn{position:fixed;right:16px;bottom:16px;z-index:10}
+
+  /* 运营：公告 / 兑换码 */
+  .ops-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px}
+  .ops-col h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--tx)}
+  .ops-col textarea{width:100%;min-height:74px;resize:vertical;border-radius:10px;border:1px solid var(--line);
+        background:rgba(0,0,0,.18);color:var(--tx);padding:9px 11px;font:13px/1.6 inherit;outline:none}
+  .ops-col textarea:focus{border-color:var(--ac)}
+  .ops-row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center}
+  .ops-row input{height:34px;border-radius:9px;border:1px solid var(--line);background:rgba(0,0,0,.18);
+        color:var(--tx);padding:0 10px;font:13px inherit;outline:none;min-width:0}
+  .ops-row input:focus{border-color:var(--ac)}
+  .ops-row .btn{padding:6px 12px;font-size:12.5px}
+  .codelist{padding:0 16px 16px;max-height:300px;overflow:auto}
+  .codeline{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}
+  .codeline:first-child{border-top:0}
+  .codeline code{font-family:ui-monospace,Menlo,Consolas,monospace;color:var(--ac);font-size:12.5px}
+  .codeline .tag2{border:1px solid var(--line);border-radius:999px;padding:0 7px;color:var(--dim);font-size:11px}
+  .codeline .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+  @media (max-width:760px){.ops-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -164,6 +183,34 @@
 
     <div id="viewUsers">
     <div class="stats" id="stats"></div>
+
+    <section class="glass panel">
+      <div class="ops-grid">
+        <div class="ops-col">
+          <h3>公告（显示在网页版顶部）</h3>
+          <textarea id="annText" maxlength="500" placeholder="例如：双十二活动，兑换码限时发放中… 留空保存即清除公告"></textarea>
+          <div class="ops-row">
+            <button id="btnAnnSave" class="btn primary" type="button">发布公告</button>
+            <button id="btnAnnClear" class="btn" type="button">清除</button>
+            <span class="q" id="annHint"></span>
+          </div>
+        </div>
+        <div class="ops-col">
+          <h3>生成兑换码（兑换后每日额度永久 +N tokens）</h3>
+          <div class="ops-row">
+            <input id="rcTokens" type="number" min="1" max="10000000" value="50000" style="width:92px" title="tokens">
+            <input id="rcCount" type="number" min="1" max="200" value="10" style="width:64px" title="数量">
+            <input id="rcNote" maxlength="120" placeholder="备注，例如 双十二活动" style="flex:1;min-width:120px">
+          </div>
+          <div class="ops-row">
+            <button id="btnGenCodes" class="btn primary" type="button">生成兑换码</button>
+            <button id="btnCopyCodes" class="btn" type="button" style="display:none">复制本批</button>
+            <span class="q" id="rcHint"></span>
+          </div>
+        </div>
+      </div>
+      <div class="codelist" id="rcList"><div class="empty">加载中…</div></div>
+    </section>
 
     <section class="glass panel">
       <div class="toolbar">
@@ -463,16 +510,51 @@
       api("/api/admin/licenses").catch(function(e){
         if (e.status === 503) return {licenses: []};   // 授权模块未部署时账号后台仍可用
         throw e;
-      })
+      }),
+      api("/api/admin/announcement"),
+      api("/api/admin/redeem/list")
     ]).then(function(res){
       renderStats(res[0].overview);
       renderRows(res[1]);
       renderLicenses(res[2].licenses || []);
+      renderAnnouncement(res[3].announcement);
+      renderRedeem(res[4].codes || []);
       $("gate").classList.add("hidden");
       $("app").classList.remove("hidden");
       $("subline").textContent = "已连接 · " + res[0].overview.users + " 个账号 · " +
         (res[2].licenses || []).length + " 个授权码";
     });
+  }
+
+  // ---------- 运营：公告 / 兑换码 ----------
+  var lastCodes = [];
+
+  function renderAnnouncement(a){
+    $("annText").value = a ? a.text : "";
+    $("annHint").textContent = a ? "当前公告 · " + a.created_at : "暂无公告";
+  }
+
+  function renderRedeem(codes){
+    var box = $("rcList");
+    if (!codes.length) { box.innerHTML = '<div class="empty">还没有兑换码，生成一批吧</div>'; return; }
+    box.innerHTML = codes.map(function(c){
+      var used = !!c.used_by;
+      var status = used ? " · 已由 " + esc(c.used_by) + " 使用" : " · " + c.created_at;
+      return '<div class="codeline">' +
+        '<code>' + esc(c.code) + '</code>' +
+        '<span class="tag2">+ ' + c.tokens.toLocaleString() + '</span>' +
+        '<span class="grow">' + esc(c.note || "—") + status + '</span>' +
+        '<button class="btn" data-copy="' + esc(c.code) + '" type="button">复制</button>' +
+        (used ? '' : '<button class="btn" data-revoke="' + esc(c.code) + '" type="button">撤销</button>') +
+        '</div>';
+    }).join("");
+  }
+
+  function saveAnnouncement(text){
+    return api("/api/admin/announcement", {body: {text: text}}).then(function(res){
+      renderAnnouncement(res.announcement);
+      toast(text ? "公告已发布" : "公告已清除");
+    }).catch(function(e){ toast(e.message, true); });
   }
 
   // ---------- 操作 ----------
@@ -667,6 +749,35 @@
   // ---------- 事件 ----------
   $("gateBtn").onclick = enter;
   $("gateToken").onkeydown = function(e){ if (e.key === "Enter") enter(); };
+  $("btnAnnSave").onclick = function(){ saveAnnouncement($("annText").value.trim()); };
+  $("btnAnnClear").onclick = function(){ saveAnnouncement(""); };
+  $("btnGenCodes").onclick = function(){
+    var tokens = parseInt($("rcTokens").value, 10) || 0;
+    var count = parseInt($("rcCount").value, 10) || 0;
+    var note = $("rcNote").value.trim();
+    $("btnGenCodes").disabled = true;
+    api("/api/admin/redeem/new", {body: {tokens: tokens, count: count, note: note}}).then(function(res){
+      lastCodes = res.codes || [];
+      $("rcHint").textContent = "已生成 " + lastCodes.length + " 个";
+      $("btnCopyCodes").style.display = lastCodes.length ? "" : "none";
+      return loadAll();
+    }).catch(function(e){ toast(e.message, true); })
+      .then(function(){ $("btnGenCodes").disabled = false; });
+  };
+  $("btnCopyCodes").onclick = function(){
+    if (!lastCodes.length) return;
+    copyText(lastCodes.join(String.fromCharCode(10)));
+  };
+  $("rcList").addEventListener("click", function(e){
+    var b = e.target.closest("button[data-copy],button[data-revoke]");
+    if (!b) return;
+    if (b.dataset.copy) { copyText(b.dataset.copy); return; }
+    if (!confirm("撤销这个兑换码？")) return;
+    api("/api/admin/redeem/revoke", {body: {code: b.dataset.revoke}}).then(function(){
+      toast("已撤销"); return loadAll();
+    }).catch(function(err){ toast(err.message, true); });
+  });
+
   $("btnRefresh").onclick = function(){ loadAll().then(function(){ toast("已刷新"); }).catch(function(e){ toast(e.message, true); }); };
   $("btnSearch").onclick = function(){ loadAll().catch(function(e){ toast(e.message, true); }); };
   $("q").onkeydown = function(e){ if (e.key === "Enter") $("btnSearch").click(); };
