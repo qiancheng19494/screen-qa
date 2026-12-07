@@ -57,3 +57,5 @@ server/_upload.png
 server/data/
 server/license.key
 license.json
+server/license_priv.json
+server/secrets/
