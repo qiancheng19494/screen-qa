@@ -9,6 +9,10 @@
 <meta name="theme-color" content="#0d1117">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>屏幕问答 · 网页版</title>
+<link rel="stylesheet" href="/static/katex/katex.min.css">
+<script defer src="/static/katex/katex.min.js"></script>
+<script defer src="/static/katex/auto-render.min.js"></script>
+<script defer src="/static/rich.js"></script>
 <style>
   :root{--bg:#0a0c10;--card:#131820;--line:#232b38;--tx:#e9ecf2;--dim:#98a2b3;--ac:#4d9dff;--ok:#3ddc84}
   *{box-sizing:border-box}
@@ -148,6 +152,14 @@
   .redeem button{height:38px;padding:0 16px;border-radius:9px;border:0;background:var(--ac);
                  color:#06101f;font:700 13.5px inherit;cursor:pointer}
   .redeem button:disabled{opacity:.6;cursor:default}
+  .md p{margin:6px 0}
+  .md ul,.md ol{margin:6px 0 6px 22px;padding:0}
+  .md h2,.md h3,.md h4{margin:12px 0 6px;font-size:16px}
+  .md pre.md-code{background:rgba(128,128,128,.1);border:1px solid var(--line);border-radius:10px;padding:10px 12px;overflow:auto;font-size:13px}
+  .md code{background:rgba(128,128,128,.14);border-radius:5px;padding:1px 5px;font-size:13px}
+  .ans .katex-display,.md .katex-display{overflow-x:auto;overflow-y:hidden}
+  .ans p{margin:4px 0}
+  .bub .md p{margin:4px 0}
 </style>
 </head>
 <body>
@@ -281,7 +293,7 @@
 const $ = (id) => document.getElementById(id);
 bindSamples();
 let token = localStorage.getItem("sqa_token") || "";
-let lastSolve = {text: "", answer: ""};
+let lastSolve = {text: "", answer: "", fill: ""};
 const H = () => token ? {"Authorization": "Bearer " + token} : {};
 window.H = H;   // 增强脚本（webplus）里也要能带上登录令牌
 
@@ -446,7 +458,8 @@ async function solveText(t){
     const j = await r.json();
     if (j.error) { $("msg").textContent = "出错：" + j.error; return; }
     $("outCard").style.display = "block";
-    $("ans").textContent = j.answer || "";
+    renderRich($("ans"), j.answer || "");
+    lastSolve.fill = j.fill || "";
     $("fill").textContent = j.fill ? ("填入答案：" + j.fill) : "";
     $("meta").innerHTML = `<span class="tag">${(j.usage&&j.usage.total_tokens)||0} tokens</span>` +
       `<span class="tag">¥${(j.cost||0).toFixed(4)}</span>`;
@@ -484,7 +497,7 @@ $("file").onchange = async (e) => {
   const j = await r.json();
   if (j.error) { $("msg").textContent = "识别失败：" + j.error; return; }
   $("q").value = j.text || ""; $("outCard").style.display = "block";
-  $("ans").textContent = j.answer || ""; $("fill").textContent = j.fill ? ("填入答案：" + j.fill) : "";
+  renderRich($("ans"), j.answer || ""); lastSolve.fill = j.fill || ""; $("fill").textContent = j.fill ? ("填入答案：" + j.fill) : "";
   $("why").textContent = j.reasoning || ""; $("msg").textContent = "识别完成";
 };
 try {
@@ -517,7 +530,7 @@ function bindSamples(){
 }
 
 function showFollow(text, answer){
-  lastSolve = {text: text || "", answer: answer || ""};
+  lastSolve = {text: text || "", answer: answer || "", fill: ""};
   const card = $("followCard");
   card.style.display = lastSolve.text ? "block" : "none";
   $("fuThread").hidden = true; $("fuThread").innerHTML = ""; $("fuMsg").textContent = "";
@@ -582,7 +595,8 @@ function fuBubble(who, text){
   w.textContent = who === "me" ? "我" : "答";
   const b = document.createElement("div");
   b.className = "bub";
-  b.textContent = text;
+  if (who === "ai" && window.renderRich) { renderRich(b, text); }
+  else { b.textContent = text; }
   row.appendChild(w); row.appendChild(b);
   $("fuThread").appendChild(row);
   $("fuThread").hidden = false;
@@ -631,7 +645,7 @@ async function loadHistory(){
   document.querySelectorAll("#histList .hitem").forEach(el => {
     el.onclick = () => { const it = items[Number(el.dataset.i)]; if (!it) return;
       $("q").value = it.text || ""; $("outCard").style.display = "block";
-      $("ans").textContent = it.answer || ""; $("fill").textContent = it.fill ? ("填入答案：" + it.fill) : "";
+      renderRich($("ans"), it.answer || ""); lastSolve.fill = it.fill || ""; $("fill").textContent = it.fill ? ("填入答案：" + it.fill) : "";
       $("why").textContent = ""; $("meta").innerHTML = `<span class="tag">历史记录</span>`;
       $("q").scrollIntoView({behavior:"smooth", block:"center"}); };
   });
@@ -709,11 +723,13 @@ if (token) loadStats(); loadHistory();
         document.getElementById("meta").innerHTML = '<span class="tag">多题</span>';
         var list = document.getElementById("why");
         list.innerHTML = (j.items||[]).map(function(it,i){
+          var ah = window.mdToHtml ? mdToHtml(it.answer||"(无)") : String(it.answer||"(无)").replace(/</g,"&lt;");
           return "<div style='margin:10px 0;padding-top:8px;border-top:1px solid var(--line)'>" +
-            "<b>"+(i+1)+". "+ (it.answer||"(无)") +"</b>" +
-            (it.fill? "<div style='color:var(--accent)'>填入："+it.fill+"</div>":"") +
-            "<div style='color:var(--sub);font-size:13px'>"+((it.text||"").slice(0,80))+"</div></div>";
+            "<b>"+(i+1)+".</b><div class='md'>"+ah+"</div>" +
+            (it.fill? "<div style='color:var(--accent)'>填入："+String(it.fill).replace(/</g,"&lt;")+"</div>":"") +
+            "<div style='color:var(--sub);font-size:13px'>"+String(it.text||"").replace(/</g,"&lt;").slice(0,80)+"</div></div>";
         }).join("");
+        if (window.renderMathIn) renderMathIn(list);
         msg.textContent = "完成";
         var fc = document.getElementById("followCard"); if (fc) fc.style.display = "none";
         return;
@@ -734,7 +750,7 @@ if (token) loadStats(); loadHistory();
           var line = parts[k].replace(/^data: /, "").trim(); if (!line) continue;
           var d; try{ d = JSON.parse(line); }catch(e){ continue; }
           if (d.delta){ full += d.delta; whyEl.textContent = full.slice(-1200); whyEl.scrollTop = whyEl.scrollHeight; }
-          if (d.done){ ansEl.textContent = d.answer || ""; if (d.fill){ fillEl.textContent = "填入答案：" + d.fill;
+          if (d.done){ renderRich(ansEl, d.answer || ""); lastSolve.fill = d.fill || ""; if (d.fill){ fillEl.textContent = "填入答案：" + d.fill;
               try{ await navigator.clipboard.writeText(d.fill); msg.textContent = "已复制填入答案"; }catch(e){} }
             metaEl.innerHTML = '<span class="tag">'+((d.usage&&d.usage.total_tokens)||0)+' tokens</span><span class="tag">¥'+Number(d.cost||0).toFixed(4)+'</span>';
             if (window.showFollow) window.showFollow(t, d.answer || ""); }
@@ -762,7 +778,24 @@ if (token) loadStats(); loadHistory();
     };
     var card = el("button","mini","存为图片");
     card.onclick = function(){ makeCard(); };
-    row.appendChild(bad); row.appendChild(card);
+    var share = el("button","mini","分享链接");
+    share.onclick = async function(){
+      var msg = document.getElementById("msg");
+      var a = (lastSolve && lastSolve.answer) || "";
+      if (!a) { msg.textContent = "还没有答案"; return; }
+      share.disabled = true;
+      try{
+        var r = await fetch("/api/share", {method:"POST", headers: Object.assign({"Content-Type":"application/json"}, (window.H?H():{})),
+          body: JSON.stringify({text: (lastSolve.text||""), answer: a, fill: (lastSolve.fill||"")})});
+        var j = await r.json();
+        if (j.error) { msg.textContent = "分享失败：" + j.error; return; }
+        var url = location.origin + "/s/" + j.id;
+        try { await navigator.clipboard.writeText(url); msg.textContent = "分享链接已复制"; }
+        catch(e) { msg.textContent = url; }
+      }catch(e){ msg.textContent = "网络出错：" + e.message; }
+      finally { share.disabled = false; }
+    };
+    row.appendChild(bad); row.appendChild(card); row.appendChild(share);
   }
 
   // ④ 错题本面板

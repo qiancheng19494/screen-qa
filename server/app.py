@@ -226,6 +226,15 @@ class Handler(BaseHTTPRequestHandler):
                                "summary": {"total_n": tot.get("n", 0), "total_cost": tot.get("c", 0),
                                            "today_n": tod.get("n", 0), "today_cost": tod.get("c", 0)},
                                "daily": store.daily_usage(int(u["id"]), 30)})
+        if path == "/s" or path.startswith("/s/"):
+            return self._static("share.html")
+        if path.startswith("/api/share/"):
+            h = store.get_share(path[len("/api/share/"):])
+            if not h:
+                return self._json({"error": "分享不存在或已失效"}, 404)
+            return self._json({"share": {"id": h["id"], "text": h["question"], "answer": h["answer"],
+                                         "fill": h["fill"], "model": h["model"],
+                                         "views": h["views"], "created_at": h["created_at"]}})
         if path in ("/", "/index.html"):
             return self._static("index.html")
         if path == "/admin":
@@ -505,6 +514,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not ok:
                     return self._json({"ok": False, "error": msg}, 400)
                 return self._json({"ok": True, "message": msg, "tokens": n})
+            if path == "/api/share":
+                b = self._body()
+                text = (b.get("text") or "").strip()
+                answer = (b.get("answer") or "").strip()
+                if len(text) < 4:
+                    return self._json({"error": "题目太短"}, 400)
+                if len(answer) < 1:
+                    return self._json({"error": "还没有答案"}, 400)
+                if len(text) > 20000 or len(answer) > 20000:
+                    return self._json({"error": "内容太长，无法分享"}, 400)
+                sid = store.create_share(text, answer, b.get("fill") or "", b.get("model") or "")
+                if not sid:
+                    return self._json({"error": "生成分享失败，请重试"}, 500)
+                return self._json({"ok": True, "id": sid, "url": "/s/" + sid})
             if path == "/api/history/delete":
                 u = self._user()
                 if not u:

@@ -67,6 +67,15 @@ CREATE TABLE IF NOT EXISTS redeem_codes (
   used_by INTEGER,
   used_at REAL
 );
+CREATE TABLE IF NOT EXISTS shares (
+  id TEXT PRIMARY KEY,
+  question TEXT NOT NULL,
+  answer TEXT NOT NULL,
+  fill TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  views INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL
+);
 """
 
 
@@ -500,3 +509,36 @@ def revoke_code(code: str) -> str:
             return "已使用的兑换码不能撤销"
         con.execute("DELETE FROM redeem_codes WHERE code=?", (code,))
     return ""
+
+
+def create_share(question: str, answer: str, fill: str = "", model: str = "") -> str | None:
+    """生成分享快照，返回 id（10 位 hex）。"""
+    question = (question or "").strip()[:20000]
+    answer = (answer or "").strip()[:20000]
+    fill = (fill or "").strip()[:2000]
+    model = (model or "").strip()[:40]
+    now = time.time()
+    with connect() as con:
+        for _ in range(6):
+            sid = secrets.token_hex(5)
+            try:
+                con.execute("INSERT INTO shares(id, question, answer, fill, model, views, created_at) "
+                            "VALUES(?,?,?,?,?,0,?)", (sid, question, answer, fill, model, now))
+                return sid
+            except sqlite3.IntegrityError:
+                continue
+    return None
+
+
+def get_share(sid: str) -> dict | None:
+    sid = (sid or "").strip().lower()
+    if len(sid) < 6 or len(sid) > 24 or not all(c in "0123456789abcdef" for c in sid):
+        return None
+    with connect() as con:
+        row = con.execute("SELECT * FROM shares WHERE id=?", (sid,)).fetchone()
+        if not row:
+            return None
+        con.execute("UPDATE shares SET views=views+1 WHERE id=?", (sid,))
+        d = dict(row)
+        d["views"] = int(d.get("views") or 0) + 1
+        return d
