@@ -222,6 +222,49 @@ def pull_records(uid: int, table: str, since: float = 0.0, limit: int = 500) -> 
     return [json.loads(r["payload"]) for r in rows]
 
 
+def search_records(uid: int, table: str, q: str = "", limit: int = 30,
+                   offset: int = 0) -> tuple[list[dict], int]:
+    """按时间倒序分页；q 在 payload 原文里做 LIKE（够用且不建索引）。"""
+    if table not in ("records", "errors"):
+        raise ValueError("bad table")
+    where, args = "user_id=?", [uid]
+    q = (q or "").strip()
+    if q:
+        where += " AND payload LIKE ?"
+        args.append("%" + q + "%")
+    with connect() as con:
+        total = con.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE {where}", args).fetchone()[0]
+        rows = con.execute(
+            f"SELECT uid, payload FROM {table} WHERE {where} ORDER BY ts DESC LIMIT ? OFFSET ?",
+            args + [limit, offset]).fetchall()
+    items = []
+    for r in rows:
+        try:
+            it = json.loads(r["payload"])
+        except Exception:  # noqa: BLE001
+            continue
+        # 兼容两种写法：{text,answer,...} 与 {uid,ts,payload:"{...}"}（客户端 sync 推的老格式）
+        inner = it.get("payload")
+        if isinstance(inner, str):
+            try:
+                it = json.loads(inner)
+            except Exception:  # noqa: BLE001
+                pass
+        it["uid"] = r["uid"]
+        items.append(it)
+    return items, int(total)
+
+
+def delete_record(uid: int, table: str, rid: str) -> bool:
+    if table not in ("records", "errors"):
+        raise ValueError("bad table")
+    with connect() as con:
+        cur = con.execute(
+            f"DELETE FROM {table} WHERE user_id=? AND uid=?", (uid, str(rid)))
+        return cur.rowcount > 0
+
+
 # ---------- 管理后台 ----------
 
 def admin_overview() -> dict:

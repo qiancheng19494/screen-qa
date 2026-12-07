@@ -23,6 +23,8 @@ import hmac
 
 import argparse
 import base64
+import csv
+import io
 import json
 import mimetypes
 import os
@@ -57,6 +59,12 @@ SYSTEM = (
     "你是严谨的做题助手。先读懂题目，再一步步推理，最后给出可直接填入答题框的答案。\n"
     "输出格式固定为：\n## 推理\n（简明步骤）\n## 最终答案\n（题目的完整答案）\n"
     "## 填入答案\n（只写要敲进输入框的内容；分数写 3/5；多空按顺序用逗号分隔；选择题写字母）"
+)
+
+FOLLOW_SYSTEM = (
+    "你是耐心的讲题老师。学生已经看过这道题的答案，仍有疑问。\n"
+    "请针对他的问题讲解：先一句话点出关键，再给出必要的推导或类比，最后总结一句。\n"
+    "要求：中文、不超过 350 字、不要重复整段答案、不确定时明说。"
 )
 
 _FILL_RE = re.compile(r"##\s*填入答案\s*\n+(.+?)(?:\n\s*##|$)", re.S)
@@ -224,6 +232,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("admin.html")
         if path == "/license":
             return self._static("license.html")
+        if path in ("/history", "/records"):
+            return self._static("history.html")
         if path.startswith("/static/"):
             return self._static(path[len("/static/"):])
         if path == "/api/errors":
@@ -232,38 +242,61 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "未登录"}, 401)
             q = parse_qs(urlparse(self.path).query)
             limit = max(1, min(200, int((q.get("limit") or ["50"])[0] or 50)))
-            rows = store.pull_records(int(u["id"]), "errors", 0.0, limit)
-            import json as _json
-            items = []
-            for r in rows:
-                try:
-                    items.append(_json.loads(r["payload"]))
-                except Exception:  # noqa: BLE001
-                    continue
-            items.sort(key=lambda x: x.get("ts") or 0, reverse=True)
-            return self._json({"items": items[:limit], "count": len(items)})
+            items, total = store.search_records(int(u["id"]), "errors", "", limit, 0)
+            return self._json({"items": items, "count": total})
         if path == "/api/history":
             u = self._user()
             if not u:
                 return self._json({"error": "未登录"}, 401)
             q = parse_qs(urlparse(self.path).query)
             limit = max(1, min(100, int((q.get("limit") or ["30"])[0] or 30)))
-            rows = store.pull_records(int(u["id"]), "records", 0.0, limit)
-            items = []
-            for r in rows:
-                try:
-                    import json as _json
-                    items.append(_json.loads(r["payload"]))
-                except Exception:  # noqa: BLE001
-                    continue
-            items.sort(key=lambda x: x.get("ts") or 0, reverse=True)
-            return self._json({"items": items[:limit], "count": len(items)})
+            offset = max(0, int((q.get("offset") or ["0"])[0] or 0))
+            tab = "errors" if (q.get("tab") or ["records"])[0] == "errors" else "records"
+            kw = (q.get("q") or [""])[0][:80]
+            items, total = store.search_records(int(u["id"]), tab, kw, limit, offset)
+            return self._json({"items": items, "total": total, "tab": tab,
+                               "has_more": offset + len(items) < total})
+        if path == "/api/history/export.csv":
+            u = self._user()
+            if not u:
+                return self._json({"error": "未登录"}, 401)
+            q = parse_qs(urlparse(self.path).query)
+            tab = "errors" if (q.get("tab") or ["records"])[0] == "errors" else "records"
+            kw = (q.get("q") or [""])[0][:80]
+            items, _ = store.search_records(int(u["id"]), tab, kw, 5000, 0)
+            buf = io.StringIO()
+            buf.write("\ufeff")
+            w = csv.writer(buf)
+            w.writerow(["时间", "题目", "答案", "填写答案", "模型", "tokens", "备注"])
+            for it in items:
+                ts = float(it.get("ts") or 0)
+                when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts)) if ts else ""
+                w.writerow([when, it.get("text") or it.get("q") or "", it.get("answer") or "",
+                            it.get("fill") or "", it.get("model") or "",
+                            (int(it.get("pt") or 0) + int(it.get("ct") or 0)) or "",
+                            it.get("note") or ""])
+            data = buf.getvalue().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="sqa-%s.csv"' % tab)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/api/me":
             u = self._user()
             if not u:
                 return self._json({"error": "未登录"}, 401)
-            return self._json({"user": {"name": u["name"], "quota_day": u["quota_day"]},
-                               "stats": store.stats(int(u["id"]))})
+            st = store.stats(int(u["id"]))
+            used = int((st.get("today") or {}).get("t") or 0)
+            quota = int(u["quota_day"] or 0)
+            return self._json({"user": {"name": u["name"], "quota_day": quota},
+                               "stats": st,
+                               "today": {"used": used, "quota": quota,
+                                         "left": max(0, quota - used) if quota > 0 else 0,
+                                         "percent": round(min(100.0, used * 100.0 / quota), 1)
+                                         if quota > 0 else 0}})
         if path == "/api/sync/pull":
             u = self._user()
             if not u:
@@ -428,6 +461,16 @@ class Handler(BaseHTTPRequestHandler):
                     "uid": _hl.sha1((str(_t.time()) + rec["text"]).encode()).hexdigest()[:16],
                     "ts": rec["ts"], "payload": _json.dumps(rec, ensure_ascii=False)}])
                 return self._json({"saved": 1})
+            if path == "/api/history/delete":
+                u = self._user()
+                if not u:
+                    return self._json({"error": "未登录"}, 401)
+                b = self._body()
+                tab = "errors" if str(b.get("tab") or "") == "errors" else "records"
+                ok = store.delete_record(int(u["id"]), tab, str(b.get("uid") or ""))
+                return self._json({"ok": ok} if ok else {"ok": False, "error": "记录不存在"})
+            if path == "/api/followup":
+                return self._followup()
             if path == "/api/solve":
                 return self._solve()
             if path == "/api/solve_image":
@@ -665,6 +708,41 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         raw_write({"done": True, "answer": answer, "fill": fill, "content": content,
                    "usage": usage, "cost": _cost(pt, ct) if (pt or ct) else 0})
+
+    def _followup(self) -> None:
+        """追问讲解：学生已看过答案，针对不懂的点再问一次。"""
+        b = self._body()
+        text = (b.get("text") or "").strip()[:6000]
+        answer = (b.get("answer") or "").strip()[:3000]
+        question = (b.get("question") or "").strip()[:2000]
+        if len(question) < 1:
+            return self._json({"error": "问题不能为空"}, 400)
+        u = self._user()
+        if u:
+            if int(u["quota_day"]) <= 0:
+                return self._json({"error": "该账号未开额度"}, 402)
+            ok, left = store.take_quota(u, 0)
+            if left <= 0:
+                return self._json({"error": "今日额度用完了"}, 429)
+        model = b.get("model") or "deepseek-chat"
+        ctx = "题目：%s\n\n我上次给出的答案：%s" % (text, answer or "（无）")
+        try:
+            out = upstream_chat({"model": model, "temperature": 0.3, "max_tokens": 900,
+                                 "messages": [
+                                     {"role": "system", "content": FOLLOW_SYSTEM},
+                                     {"role": "user", "content": ctx},
+                                     {"role": "user", "content": question},
+                                 ]})
+        except urllib.error.HTTPError as exc:
+            return self._json({"error": exc.read().decode("utf-8", "replace")[:300]}, exc.code)
+        content = out.get("content") or ""
+        usage = out.get("usage") or {}
+        pt = int(usage.get("prompt_tokens") or 0)
+        ct = int(usage.get("completion_tokens") or 0)
+        if u:
+            store.charge_usage(int(u["id"]), model + ":followup", pt, ct, _cost(pt, ct))
+        return self._json({"answer": content.strip(), "usage": usage,
+                           "cost": round(_cost(pt, ct), 6)})
 
     def _solve_multi(self, text: str, model: str, u) -> None:
         import re as _re

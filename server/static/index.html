@@ -107,6 +107,20 @@
     box-shadow:0 0 0 1px rgba(255,255,255,.22)}
   .auth-me b{display:block;font-size:15px}
   .auth-me .sub{margin:2px 0 0;font-size:12px}
+  .quota{margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:rgba(7,10,15,.45)}
+  .quota .qlab{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-bottom:7px}
+  .quota .qbar{height:7px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}
+  .quota .qbar i{display:block;height:100%;width:0;border-radius:99px;
+    background:linear-gradient(90deg,#4d9dff,#3ddc84);transition:width .45s ease}
+  .quota.warn .qbar i{background:linear-gradient(90deg,#ffb020,#ff6b6b)}
+  .fu{margin-top:12px;display:flex;flex-direction:column;gap:10px}
+  .fu .qa{display:flex;gap:9px;align-items:flex-start}
+  .fu .who{flex:0 0 auto;width:24px;height:24px;border-radius:8px;display:grid;place-items:center;
+    font:700 12px/1 inherit;color:#06101f;background:#7cc0ff}
+  .fu .who.me{background:#8b95a7;color:#0b111a}
+  .fu .bub{flex:1;min-width:0;background:#0d1117;border:1px solid var(--line);border-radius:10px;
+    padding:9px 11px;font-size:13.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;color:var(--tx)}
+  #fuQ{flex:1;min-width:0;margin:0}
   .auth-out{margin-left:auto;height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line);
     background:transparent;color:var(--dim);font:600 13px inherit;cursor:pointer;transition:color .18s,border-color .18s}
   .auth-out:hover{color:var(--tx);border-color:#3a4b63}
@@ -180,6 +194,10 @@
       </div>
       <button type="button" class="auth-out" id="btnLogout">退出</button>
     </div>
+    <div class="quota" id="quotaBox" hidden>
+      <div class="qlab"><span>今日额度</span><span id="quotaText">—</span></div>
+      <div class="qbar"><i id="quotaFill"></i></div>
+    </div>
   </div>
 
   <div class="card">
@@ -215,9 +233,21 @@
     <pre id="why"></pre>
   </div>
 
+  <div class="card" id="followCard" style="display:none">
+    <div style="display:flex;justify-content:space-between;align-items:baseline">
+      <b>追问讲解</b><span class="sub" style="margin:0" id="fuMsg"></span>
+    </div>
+    <div class="fu" id="fuThread" hidden></div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="fuQ" placeholder="哪里没看懂？例如：为什么两边要先减 6？" maxlength="200" enterkeyhint="send">
+      <button id="btnFollow">追问</button>
+    </div>
+  </div>
+
   <div class="card" id="histCard" style="display:none">
     <div style="display:flex;justify-content:space-between;align-items:baseline">
       <b>最近作答</b><span class="sub" id="histMsg" style="margin:0"></span>
+      <a href="/history" style="color:var(--ac);font-size:13px;margin-left:10px">查看全部 →</a>
     </div>
     <div id="histList" style="margin-top:8px"></div>
   </div>
@@ -230,6 +260,7 @@
 const $ = (id) => document.getElementById(id);
 bindSamples();
 let token = localStorage.getItem("sqa_token") || "";
+let lastSolve = {text: "", answer: ""};
 const H = () => token ? {"Authorization": "Bearer " + token} : {};
 window.H = H;   // 增强脚本（webplus）里也要能带上登录令牌
 
@@ -300,6 +331,8 @@ function applyLoggedOut() {
   document.querySelector(".auth-tabs").hidden = false;
   $("statCard").style.display = "none";
   $("histCard").style.display = "none";
+  $("quotaBox").hidden = true;
+  $("followCard").style.display = "none";
   setMode("login");
 }
 async function submitAuth() {
@@ -326,7 +359,7 @@ async function submitAuth() {
       try { localStorage.setItem("sqa_token", token); localStorage.setItem("sqa_user", shown); } catch (e) {}
       applyLoggedIn(shown);
       authMsg(AUTH.mode === "login" ? "登录成功" : "注册成功，已自动登录", "ok");
-      loadStats(); loadHistory();
+      loadStats(); loadHistory(); loadQuota();
       return;
     }
     authMsg(j.error || (AUTH.mode === "login" ? "登录失败：用户名或密码不对" : "注册失败：换个用户名试试"), "err");
@@ -376,6 +409,7 @@ authEls.logout.addEventListener("click", function () {
     try { localStorage.setItem("sqa_user", n); } catch (e) {}
     authEls.meName.textContent = n;
     authEls.avatar.textContent = n.slice(0, 1).toUpperCase();
+    loadQuota();
   }).catch(function () {});
 })();
 
@@ -393,6 +427,8 @@ async function solveText(t){
     $("meta").innerHTML = `<span class="tag">${(j.usage&&j.usage.total_tokens)||0} tokens</span>` +
       `<span class="tag">¥${(j.cost||0).toFixed(4)}</span>`;
     $("why").textContent = j.reasoning || "";
+    showFollow(t, j.answer || "");
+    loadQuota();
     if (j.fill) { try { await navigator.clipboard.writeText(j.fill); $("msg").textContent = "已复制填入答案"; }
                   catch(e) { $("msg").textContent = ""; } }
   } finally { $("btnAsk").disabled = false; if ($("msg").textContent === "思考中…") $("msg").textContent = ""; }
@@ -427,6 +463,11 @@ $("file").onchange = async (e) => {
   $("ans").textContent = j.answer || ""; $("fill").textContent = j.fill ? ("填入答案：" + j.fill) : "";
   $("why").textContent = j.reasoning || ""; $("msg").textContent = "识别完成";
 };
+try {
+  const pre = new URLSearchParams(location.search).get("q");
+  if (pre) { $("q").value = pre; $("q").focus(); }
+} catch (e) {}
+loadQuota();
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
@@ -439,6 +480,71 @@ function bindSamples(){
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if ($("q").value.trim()) solveText($("q").value.trim()); }
   });
 }
+
+function showFollow(text, answer){
+  lastSolve = {text: text || "", answer: answer || ""};
+  const card = $("followCard");
+  card.style.display = lastSolve.text ? "block" : "none";
+  $("fuThread").hidden = true; $("fuThread").innerHTML = ""; $("fuMsg").textContent = "";
+}
+
+async function loadQuota(){
+  if (!token) { $("quotaBox").hidden = true; return; }
+  try {
+    const r = await fetch("/api/me", {headers: H()});
+    if (r.status === 401) { $("quotaBox").hidden = true; return; }
+    const j = await r.json();
+    if (!j.today) return;
+    const t = j.today, used = t.used || 0, quota = t.quota || 0, pct = t.percent || 0;
+    $("quotaBox").hidden = false;
+    $("quotaBox").classList.toggle("warn", quota > 0 && pct >= 85);
+    $("quotaText").textContent = quota > 0
+      ? (used.toLocaleString() + " / " + quota.toLocaleString() + " tokens · 剩 " + (t.left || 0).toLocaleString())
+      : ("已用 " + used.toLocaleString() + " tokens");
+    $("quotaFill").style.width = (quota > 0 ? Math.min(100, pct) : 0) + "%";
+  } catch (e) {}
+}
+
+function fuBubble(who, text){
+  const row = document.createElement("div");
+  row.className = "qa";
+  const w = document.createElement("div");
+  w.className = "who" + (who === "me" ? " me" : "");
+  w.textContent = who === "me" ? "我" : "答";
+  const b = document.createElement("div");
+  b.className = "bub";
+  b.textContent = text;
+  row.appendChild(w); row.appendChild(b);
+  $("fuThread").appendChild(row);
+  $("fuThread").hidden = false;
+  row.scrollIntoView({block: "nearest", behavior: "smooth"});
+}
+
+async function askFollow(){
+  const q = $("fuQ").value.trim();
+  if (!q) { $("fuQ").focus(); return; }
+  if (!lastSolve.text) { $("fuMsg").textContent = "先解一道题再追问"; return; }
+  $("btnFollow").disabled = true; $("fuMsg").textContent = "讲解中…";
+  fuBubble("me", q);
+  $("fuQ").value = "";
+  try {
+    const r = await fetch("/api/followup", {method: "POST",
+      headers: Object.assign({"Content-Type": "application/json"}, H()),
+      body: JSON.stringify({text: lastSolve.text, answer: lastSolve.answer, question: q})});
+    const j = await r.json();
+    if (j.error) { fuBubble("ai", "出错：" + j.error); }
+    else {
+      fuBubble("ai", j.answer || "（没有返回内容）");
+      if (j.usage && j.usage.total_tokens) $("fuMsg").textContent = j.usage.total_tokens + " tokens";
+      loadQuota();
+    }
+  } catch (e) {
+    fuBubble("ai", "连不上服务器，稍后再试");
+  } finally { $("btnFollow").disabled = false; $("fuMsg").textContent = $("fuMsg").textContent.replace("讲解中…", ""); }
+}
+
+$("btnFollow").onclick = askFollow;
+$("fuQ").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); askFollow(); } });
 
 async function loadHistory(){
   if (!token) return;
@@ -540,6 +646,7 @@ if (token) loadStats(); loadHistory();
             "<div style='color:var(--sub);font-size:13px'>"+((it.text||"").slice(0,80))+"</div></div>";
         }).join("");
         msg.textContent = "完成";
+        var fc = document.getElementById("followCard"); if (fc) fc.style.display = "none";
         return;
       }
       var resp = await fetch("/api/solve", {method:"POST",
@@ -560,13 +667,14 @@ if (token) loadStats(); loadHistory();
           if (d.delta){ full += d.delta; whyEl.textContent = full.slice(-1200); whyEl.scrollTop = whyEl.scrollHeight; }
           if (d.done){ ansEl.textContent = d.answer || ""; if (d.fill){ fillEl.textContent = "填入答案：" + d.fill;
               try{ await navigator.clipboard.writeText(d.fill); msg.textContent = "已复制填入答案"; }catch(e){} }
-            metaEl.innerHTML = '<span class="tag">'+((d.usage&&d.usage.total_tokens)||0)+' tokens</span><span class="tag">¥'+Number(d.cost||0).toFixed(4)+'</span>'; }
+            metaEl.innerHTML = '<span class="tag">'+((d.usage&&d.usage.total_tokens)||0)+' tokens</span><span class="tag">¥'+Number(d.cost||0).toFixed(4)+'</span>';
+            if (window.showFollow) window.showFollow(t, d.answer || ""); }
           if (d.error){ msg.textContent = "出错：" + d.error; }
         }
       }
       if (!msg.textContent || msg.textContent === "思考中…") msg.textContent = "";
     }catch(e){ msg.textContent = "网络出错：" + e.message; }
-    finally { btn.disabled = false; }
+    finally { btn.disabled = false; if (msg && (msg.textContent === "思考中…" || msg.textContent === "逐题作答中…")) msg.textContent = ""; if (window.loadQuota) loadQuota(); }
   };
 
   // ③ 结果卡加「标错了 / 卡片」

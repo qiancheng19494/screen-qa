@@ -1,5 +1,5 @@
 /* 屏幕问答 PWA：只缓存首页外壳，接口一律走网络 */
-const CACHE = 'sqa-shell-v2';
+const CACHE = 'sqa-shell-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', (e) => {
