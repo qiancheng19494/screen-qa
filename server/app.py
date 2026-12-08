@@ -300,12 +300,15 @@ class Handler(BaseHTTPRequestHandler):
             st = store.stats(int(u["id"]))
             used = int((st.get("today") or {}).get("t") or 0)
             quota = int(u["quota_day"] or 0)
-            return self._json({"user": {"name": u["name"], "quota_day": quota},
+            unlimited = store.is_unlimited(u)
+            return self._json({"user": {"name": u["name"], "quota_day": quota,
+                                        "role": store.role_of(u), "unlimited": unlimited},
                                "stats": st,
                                "today": {"used": used, "quota": quota,
-                                         "left": max(0, quota - used) if quota > 0 else 0,
-                                         "percent": round(min(100.0, used * 100.0 / quota), 1)
-                                         if quota > 0 else 0}})
+                                         "left": 10 ** 9 if unlimited else (max(0, quota - used) if quota > 0 else 0),
+                                         "percent": 0 if unlimited else (round(min(100.0, used * 100.0 / quota), 1)
+                                                       if quota > 0 else 0),
+                                         "unlimited": unlimited}})
         if path == "/api/sync/pull":
             u = self._user()
             if not u:
@@ -453,6 +456,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json(licensing.rebind(key, machine, self._ip()))
                 days = max(1, min(3650, int(b.get("days", 30) or 30)))
                 return self._json(licensing.extend(key, days, self._ip()))
+            if path == "/api/admin/role":
+                if not _admin_ok(self.headers.get("X-Admin-Token", "")):
+                    return self._json({"error": "forbidden"}, 403)
+                b = self._body()
+                err = store.admin_set_role(str(b.get("name", "")), str(b.get("role", "")))
+                return self._json({"ok": True}) if not err else self._json({"error": err}, 400)
             if path in ("/api/admin/quota", "/api/admin/status", "/api/admin/revoke"):
                 if not _admin_ok(self.headers.get("X-Admin-Token", "")):
                     return self._json({"error": "forbidden"}, 403)
@@ -569,11 +578,12 @@ class Handler(BaseHTTPRequestHandler):
         b = self._body()
         want_stream = bool(b.get("stream"))
         est = 4000
-        ok, left = store.take_quota(u, 0)
-        if int(u["quota_day"]) <= 0:
-            return self._json({"error": {"message": "该账号未开额度"}}, 402)
-        if left <= 0:
-            return self._json({"error": {"message": "今日额度用完了"}}, 429)
+        if not store.is_unlimited(u):
+            ok, left = store.take_quota(u, 0)
+            if int(u["quota_day"]) <= 0:
+                return self._json({"error": {"message": "该账号未开额度"}}, 402)
+            if left <= 0:
+                return self._json({"error": {"message": "今日额度用完了"}}, 429)
         if not want_stream:
             try:
                 out = upstream_chat(b)
@@ -624,7 +634,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(text) < 4:
             return self._json({"error": "题目太短"}, 400)
         u = self._user()
-        if u:
+        if u and not store.is_unlimited(u):
             ok, left = store.take_quota(u, 0)
             if left <= 0:
                 return self._json({"error": "今日额度用完了"}, 429)
@@ -785,7 +795,7 @@ class Handler(BaseHTTPRequestHandler):
         if len(question) < 1:
             return self._json({"error": "问题不能为空"}, 400)
         u = self._user()
-        if u:
+        if u and not store.is_unlimited(u):
             if int(u["quota_day"]) <= 0:
                 return self._json({"error": "该账号未开额度"}, 402)
             ok, left = store.take_quota(u, 0)
@@ -876,8 +886,12 @@ ADMIN_TOKEN = os.environ.get("SQA_ADMIN_TOKEN", "")
 
 
 def _admin_ok(token: str) -> bool:
+    token = (token or "").strip()
     want = ADMIN_TOKEN or ""
-    return bool(want) and hmac.compare_digest((token or "").strip(), want)
+    if want and hmac.compare_digest(token, want):
+        return True
+    u = store.user_by_token(token) if token else None
+    return bool(u) and store.role_of(u) in ("owner", "admin")
 
 
 def main() -> int:

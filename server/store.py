@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS users (
   quota_day INTEGER NOT NULL DEFAULT 300000,
   used_date TEXT NOT NULL DEFAULT '',
   used_tokens INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'active'
+  status TEXT NOT NULL DEFAULT 'active',
+  role TEXT NOT NULL DEFAULT 'user'
 );
 CREATE TABLE IF NOT EXISTS tokens (
   token TEXT PRIMARY KEY,
@@ -88,10 +89,38 @@ def connect() -> sqlite3.Connection:
 
 
 def _migrate(con: sqlite3.Connection) -> None:
-    """老库增量升级：users.status（active / disabled）。"""
+    """老库增量升级：users.status（active / disabled）、users.role（user / admin / owner）。"""
     cols = {r["name"] for r in con.execute("PRAGMA table_info(users)")}
     if "status" not in cols:
         con.execute("ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'")
+    if "role" not in cols:
+        con.execute("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'")
+
+
+ROLES = ("user", "admin", "owner")
+UNLIMITED_ROLES = ("admin", "owner")
+
+
+def role_of(user: sqlite3.Row) -> str:
+    try:
+        return str(user["role"] or "user")
+    except (IndexError, KeyError):
+        return "user"
+
+
+def is_unlimited(user: sqlite3.Row) -> bool:
+    return role_of(user) in UNLIMITED_ROLES
+
+
+def admin_set_role(name: str, role: str) -> str:
+    role = (role or "").strip()
+    if role not in ROLES:
+        return "角色只能是 user / admin / owner"
+    with connect() as con:
+        cur = con.execute("UPDATE users SET role=? WHERE name=?", (role, (name or "").strip()))
+        if cur.rowcount == 0:
+            return "用户不存在"
+    return ""
 
 
 def init() -> None:
@@ -154,7 +183,9 @@ def user_by_token(token: str) -> sqlite3.Row | None:
 
 
 def take_quota(user: sqlite3.Row, tokens: int) -> tuple[bool, int]:
-    """按天限额；返回 (是否允许, 今日剩余)。"""
+    """按天限额；返回 (是否允许, 今日剩余)。owner/admin 不限。"""
+    if is_unlimited(user):
+        return True, 10 ** 9
     today = time.strftime("%Y-%m-%d")
     used = int(user["used_tokens"]) if user["used_date"] == today else 0
     left = int(user["quota_day"]) - used
@@ -329,7 +360,7 @@ def admin_users(q: str = "", limit: int = 100, offset: int = 0) -> dict:
     with connect() as con:
         total = con.execute(f"SELECT COUNT(*) n FROM users u WHERE {where}", args).fetchone()
         rows = con.execute(
-            "SELECT u.id, u.name, u.created_at, u.quota_day, u.used_date, u.used_tokens, u.status,"
+            "SELECT u.id, u.name, u.created_at, u.quota_day, u.used_date, u.used_tokens, u.status, u.role,"
             " (SELECT COUNT(*) FROM tokens t WHERE t.user_id=u.id) tokens,"
             " (SELECT COUNT(*) FROM records r WHERE r.user_id=u.id) records,"
             " (SELECT MAX(ts) FROM usage g WHERE g.user_id=u.id) last_used,"
@@ -341,7 +372,7 @@ def admin_users(q: str = "", limit: int = 100, offset: int = 0) -> dict:
         used = int(r["used_tokens"]) if r["used_date"] == today else 0
         items.append({
             "name": r["name"], "created_at": r["created_at"], "status": r["status"],
-            "quota_day": int(r["quota_day"]), "used_today": used,
+            "role": str(r["role"] or "user"), "quota_day": int(r["quota_day"]), "used_today": used,
             "tokens": int(r["tokens"]), "records": int(r["records"]),
             "tokens_total": int(r["tokens_total"] or 0),
             "last_used": r["last_used"],
@@ -404,7 +435,7 @@ def admin_export_rows() -> list[dict]:
         out.append({
             "name": r["name"],
             "created_at": time.strftime("%Y-%m-%d %H:%M", time.localtime(r["created_at"])),
-            "status": r["status"], "quota_day": int(r["quota_day"]), "used_today": used,
+            "status": r["status"], "role": str(r["role"] or "user"), "quota_day": int(r["quota_day"]), "used_today": used,
             "tokens_total": int(r["tokens_total"] or 0), "cost_total": round(float(r["cost_total"] or 0), 6),
             "records": int(r["records"]), "tokens": int(r["tokens"]),
             "last_used": time.strftime("%Y-%m-%d %H:%M", time.localtime(r["last_used"])) if r["last_used"] else "",

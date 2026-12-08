@@ -372,7 +372,9 @@
       var hot = pct >= 85 ? " hot" : "";
       var on = u.status !== "disabled";
       return "<tr>" +
-        '<td class="name">' + esc(u.name) + "</td>" +
+        '<td class="name">' + esc(u.name) +
+          (u.role === "owner" ? ' <span class="pill role">所有者</span>' :
+           u.role === "admin" ? ' <span class="pill role">管理员</span>' : "") + "</td>" +
         '<td><span class="pill ' + (on ? "on" : "off") + '">' + (on ? "正常" : "已停用") + "</span></td>" +
         '<td><span class="bar' + hot + '"><i style="width:' + pct + '%"></i></span>' +
           '<span class="q">' + fmtNum(used) + " / " + fmtNum(quota) + "</span></td>" +
@@ -838,6 +840,14 @@
     enter();
   } else if (token) {
     enter();
+  } else {
+    var webToken = "";
+    try { webToken = localStorage.getItem("sqa_token") || ""; } catch (e) {}
+    if (webToken) {
+      token = webToken;
+      sessionStorage.setItem(TOKEN_KEY, token);
+      enter();
+    }
   }
 })();
 </script>
