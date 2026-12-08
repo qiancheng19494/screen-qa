@@ -22,6 +22,7 @@
 - 答案、追问、历史、分享页统一用本地 KaTeX 渲染 `$…$` / `$$…$$` / `\(…\)` / `\[…\]`，并支持轻量 Markdown（标题/列表/代码/粗体）。
 - 结果卡新增「分享链接」：生成只读快照 `https://q.wuyolo.com/s/<10位id>`，可发到群里；分享页显示题目、答案、填入值、模型与浏览次数。
 - 静态资源全部本地化（`server/static/katex/`），不依赖外网 CDN；Service Worker 版本升到 `v4`。
+- 账号角色：`owner` / `admin` 不受每日额度限制，且可直接用登录令牌进入 `/admin`（`POST /api/admin/role {name,role}` 修改；`owner` 视为最高权限）。
 
 
 ## 它是什么
