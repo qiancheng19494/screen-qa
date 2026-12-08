@@ -404,6 +404,25 @@ class Handler(BaseHTTPRequestHandler):
                 n1 = store.push_records(int(u["id"]), "records", b.get("records") or [])
                 n2 = store.push_records(int(u["id"]), "errors", b.get("errors") or [])
                 return self._json({"saved": n1 + n2})
+            if path == "/api/owner/ticket":
+                u = self._user()
+                if not u:
+                    return self._json({"error": "未登录"}, 401)
+                if store.role_of(u) not in store.UNLIMITED_ROLES:
+                    return self._json({"error": "仅所有者账号可免授权"}, 403)
+                b = self._body()
+                machine = "".join(str(b.get("machine") or "").split()).upper()
+                if not _MACHINE_RE.match(machine):
+                    return self._json({"error": "机器码格式应为 XXXX-XXXX-XXXX-XXXX"}, 400)
+                try:
+                    import licsig
+                    if not licsig.available():
+                        return self._json({"error": "服务器未配置授权私钥"}, 503)
+                except Exception:
+                    return self._json({"error": "签名模块不可用"}, 503)
+                expires_at = time.time() + 30 * 86400
+                return self._json({"ticket": licensing.issue_ticket("owner", machine, expires_at),
+                                   "expires_at": expires_at})
             if path == "/api/license/activate":
                 b = self._body()
                 if licensing is None:
