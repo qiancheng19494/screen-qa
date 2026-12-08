@@ -420,7 +420,8 @@ class Handler(BaseHTTPRequestHandler):
                         return self._json({"error": "服务器未配置授权私钥"}, 503)
                 except Exception:
                     return self._json({"error": "签名模块不可用"}, 503)
-                expires_at = time.time() + 30 * 86400
+                # e=0 表示不限期（客户端视为永久本地授权）
+                expires_at = 0.0
                 return self._json({"ticket": licensing.issue_ticket("owner", machine, expires_at),
                                    "expires_at": expires_at})
             if path == "/api/license/activate":
