@@ -170,6 +170,7 @@ function render() {
         '<div class="ops">' +
         '<button class="btn" data-act="copyq">复制题目</button>' +
         '<button class="btn" data-act="copya">复制答案</button>' +
+        '<button class="btn" data-act="share">分享</button>' +
         '<button class="btn" data-act="again">再做一次</button>' +
         '<button class="btn danger" data-act="del">删除</button>' +
         "</div></div>";
@@ -233,6 +234,24 @@ $("list").addEventListener("click", async function (e) {
       try { document.execCommand("copy"); toast("已复制"); } catch (e2) { toast("复制失败"); }
       ta.remove();
     }
+  } else if (act === "share") {
+    btn.disabled = true;
+    try {
+      var sr = await fetch("/api/share", {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, H()),
+        body: JSON.stringify({ text: it.text || it.q || "", answer: it.answer || "", fill: it.fill || "", model: it.model || "" })
+      });
+      var sj = await sr.json();
+      if (!sj.ok) { toast(sj.error || "分享失败"); btn.disabled = false; return; }
+      var link = location.origin + "/s/" + sj.id;
+      try { await navigator.clipboard.writeText(link); } catch (e1) {
+        var ta2 = document.createElement("textarea"); ta2.value = link; document.body.appendChild(ta2); ta2.select();
+        document.execCommand("copy"); ta2.remove();
+      }
+      toast("分享链接已复制");
+      btn.disabled = false;
+    } catch (err) { toast("分享失败，请稍后再试"); btn.disabled = false; }
   } else if (act === "again") {
     location.href = "/?q=" + encodeURIComponent(it.text || it.q || "");
   } else if (act === "del") {
