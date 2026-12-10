@@ -21,8 +21,11 @@
 
 ### 1. 服务器准备（只发代码，不改签发）
 
+生产 compose 在 `/srv/sqa/server/`，密钥在 `/srv/sqa/server/secrets/`（不是 `/srv/sqa/secrets`）。
+
 ```bash
 cd /srv/sqa && sudo git pull --ff-only
+cd server
 # 新私钥（只放在服务器）
 sudo ls -l secrets/new-license_priv.json   # 应为 root:600
 grep -n "SQA_LICENSE_KEY" docker-compose.yml
@@ -54,7 +57,7 @@ curl -s http://127.0.0.1:8080/api/license/keyid   # 期望 {"kid":"old", ...}
 ### 3. 切到新 key（客户端都升级后）
 
 ```bash
-cd /srv/sqa
+cd /srv/sqa/server
 sudo sed -i 's/^SQA_LICENSE_KEY=.*/SQA_LICENSE_KEY=new/' .env 2>/dev/null || true
 # 或在 compose 的 environment 写死 SQA_LICENSE_KEY: new
 sudo docker compose up -d
@@ -67,6 +70,7 @@ curl -s http://127.0.0.1:8080/api/license/keyid   # 期望 {"kid":"new", ...}
 ### 4. 回滚
 
 ```bash
+cd /srv/sqa/server
 SQA_LICENSE_KEY=old sudo -E docker compose up -d
 ```
 
@@ -77,6 +81,16 @@ SQA_LICENSE_KEY=old sudo -E docker compose up -d
 - 观察活跃客户端版本，确认已无“只有旧公钥”的版本。
 - 从 compose 移除旧私钥挂载，`SQA_LICENSE_KEY` 固定为 `new`，重启。
 - 旧私钥留档在离线介质后删除服务器副本。
+
+## 2026-12-10 阶段 1 实际执行记录
+
+- `/srv/sqa` 已 `ff-only` 到 `7d10f38`；新私钥复制到 `/srv/sqa/server/secrets/new-license_priv.json`
+（root:600），compose 重建后容器同时挂载 old/new。
+- `/api/license/keyid` → `{"kid":"old","kids":["old","new"]}`；`/api/health` ok。
+- 容器内新建测试码并激活：正常出票，payload `kid:"old"`。
+- 强制 `SQA_LICENSE_KEY=new` 签发的测试票据 payload `kid:"new"`，`licpub.verify_ticket` 校验通过
+（返回 `{'ok': True, 'kid': 'new', ...}`），证明双公钥客户端能平滑接收新 key。
+- 线上仍是 old 签发；Windows/macOS 旧客户端不受影响。
 
 ## 注意
 
