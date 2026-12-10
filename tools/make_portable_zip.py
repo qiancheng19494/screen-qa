@@ -18,7 +18,7 @@ def main() -> int:
     if not DIST.is_dir():
         print("找不到 dist/屏幕问答：先跑 python tools/build_exe.py")
         return 1
-    out = ROOT / "dist" / "屏幕问答-绿色版.zip"
+    out = ROOT / "dist" / "ScreenQA-Windows.zip"
     n = 0
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for path in DIST.rglob("*"):

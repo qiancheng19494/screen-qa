@@ -41,5 +41,5 @@ jobs:
           body: |
             Windows 绿色版（免安装）。下载解压后运行「屏幕问答/屏幕问答.exe」。
             授权：打开 ⚙ →「授权」，复制机器码，到 https://q.wuyolo.com/license 激活。
-          files: dist/屏幕问答-绿色版.zip
+          files: dist/ScreenQA-Windows.zip
           fail_on_unmatched_files: true
