@@ -369,6 +369,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.wfile.write(data)
         if path == "/api/health":
             return self._json({"ok": True, "mock": MOCK, "upstream": UPSTREAM_BASE})
+        if path == "/api/license/keyid":
+            try:
+                import licsig
+                return self._json({"kid": licsig.active(), "kids": licsig.kids()})
+            except Exception:
+                return self._json({"kid": "hmac", "kids": []})
         return self._json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:  # noqa: N802

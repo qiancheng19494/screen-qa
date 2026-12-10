@@ -170,12 +170,20 @@ def _unb64(text: str) -> bytes:
 
 def issue_ticket(key: str, machine: str, expires_at: float) -> str:
     """RS256 ticket if the private key exists, else legacy HMAC."""
-    payload = {"k": key, "m": machine, "e": float(expires_at or 0), "i": time.time()}
-    body = _b64(json.dumps(payload, separators=(",", ":")).encode())
+    kid = "hmac"
     try:
         import licsig
         if licsig.available():
-            return body + "." + licsig.sign(body.encode())
+            kid = licsig.active()
+    except Exception:
+        licsig = None
+    payload = {"k": key, "m": machine, "e": float(expires_at or 0), "i": time.time()}
+    if kid != "hmac":
+        payload["kid"] = kid
+    body = _b64(json.dumps(payload, separators=(",", ":")).encode())
+    try:
+        if kid != "hmac":
+            return body + "." + licsig.sign(body.encode(), kid)
     except Exception:
         pass
     sig = _b64(hmac.new(secret(), body.encode(), hashlib.sha256).digest())
@@ -185,10 +193,22 @@ def issue_ticket(key: str, machine: str, expires_at: float) -> str:
 def verify_ticket(ticket: str, machine: str) -> dict:
     try:
         body, sig = (ticket or "").split(".", 1)
-        want = _b64(hmac.new(secret(), body.encode(), hashlib.sha256).digest())
-        if not hmac.compare_digest(sig, want):
-            return {"ok": False, "error": "bad signature"}
-        p = json.loads(_unb64(body))
+        try:
+            p = json.loads(_unb64(body))
+        except Exception:
+            p = {}
+        signed_ok = False
+        try:
+            import licsig
+            kid = (p.get("kid") or "").strip().lower() or None
+            if licsig.available() and licsig.verify(body.encode(), sig, kid):
+                signed_ok = True
+        except Exception:
+            signed_ok = False
+        if not signed_ok:
+            want = _b64(hmac.new(secret(), body.encode(), hashlib.sha256).digest())
+            if not hmac.compare_digest(sig, want):
+                return {"ok": False, "error": "bad signature"}
         if (p.get("m") or "").strip().upper() != (machine or "").strip().upper():
             return {"ok": False, "error": "machine mismatch"}
         exp = float(p.get("e") or 0)

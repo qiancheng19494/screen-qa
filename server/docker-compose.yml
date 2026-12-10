@@ -10,10 +10,14 @@ services:
       SQA_JWT_SECRET: ${SQA_JWT_SECRET:-请改成一串随机字符}
       SQA_LICENSE_SECRET: ${SQA_LICENSE_SECRET:-}
       SQA_ADMIN_TOKEN: ${SQA_ADMIN_TOKEN:-}
+      # 签名密钥：old（默认）/ new；切换前保持 old，客户端全部升级后改 new 再重启
+      SQA_LICENSE_KEY: ${SQA_LICENSE_KEY:-old}
     volumes:
       - ./data:/app/data
       # RSA 授权票据签名私钥（不进镜像、不进 git；缺失时自动回退 HMAC，桌面端会验签失败）
       - ./secrets/license_priv.json:/app/license_priv.json:ro
+      # 新密钥（可选；文件不存在时不要保留这一行，否则会挂成目录）
+      - ./secrets/new-license_priv.json:/app/new-license_priv.json:ro
     logging:                      # 默认 json-file 无上限，会吃满磁盘
       driver: json-file
       options:
