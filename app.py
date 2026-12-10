@@ -2529,7 +2529,7 @@ class App:
             lines.append(f"\u26a0 \u89c6\u89c9\u68c0\u6d4b\u5f02\u5e38\uff1a{exc}")
         try:
             bound = ", ".join(f"{k}={v}" for k, v in (self.hk.bound or {}).items())
-            lines.append(f"\u2328 \u70ed\u952e\uff1a{bound or '\u672a\u6ce8\u518c'}")
+            lines.append(f"\u2328 \u70ed\u952e\uff1a{bound or '未注册'}")
         except Exception:  # noqa: BLE001
             pass
         st = cfg_mod.daily_stats(self.cfg)
@@ -4595,6 +4595,17 @@ def license_dialog(root, cfg, status_info=None):
             tip.configure(text=f"\u5931\u8d25\uff1a{res.get('error')}", fg=UI["red"])
 
     btns = tk.Frame(win, bg=UI["bg"]); btns.pack(fill="x", padx=20, pady=14)
+
+    def open_center():
+        try:
+            import webbrowser
+            webbrowser.open("https://q.wuyolo.com/license")
+        except Exception:
+            pass
+
+    tk.Button(btns, text="\u6388\u6743\u4e2d\u5fc3", command=open_center, relief="flat",
+              bg=UI["card2"], fg=UI["text"], font=(FONT, 9), padx=10, pady=6
+              ).pack(side="left", padx=(0, 8))
     tk.Button(btns, text="\u6fc0\u6d3b", command=do_activate, relief="flat", bg=UI["accent"],
               fg="#ffffff", font=(FONT, 10, "bold"), padx=18, pady=6).pack(side="left")
     tk.Button(btns, text="\u7a0d\u540e" if result["ok"] else "\u9000\u51fa", command=win.destroy,

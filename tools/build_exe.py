@@ -54,7 +54,8 @@ def main() -> int:
             cmd += ["--collect-all", pkg]
         except Exception as exc:  # noqa: BLE001
             print(f"（跳过 {pkg}：{exc}）")
-    cmd += ["--hidden-import", "onnxruntime.capi._pybind_state"]
+    cmd += ["--hidden-import", "onnxruntime.capi._pybind_state",
+            "--hidden-import", "licensing", "--hidden-import", "licpub"]
     for src, dest in datas:
         if src.exists():
             cmd += ["--add-data", f"{src};{dest}"]
